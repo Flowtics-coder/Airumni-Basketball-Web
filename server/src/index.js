@@ -15,19 +15,29 @@ const app = express();
 const PORT = Number(process.env.PORT || 5000);
 const MONGO_URI = process.env.MONGO_URI || 'mongodb://127.0.0.1:27017/airumni';
 
-const allowedOrigins = (process.env.CLIENT_URL || 'http://localhost:5173')
-  .split(',')
-  .map((o) => o.trim())
-  .filter(Boolean);
+const normalizeOrigin = (url) => url.trim().replace(/\/+$/, '');
+const allowedOrigins = Array.from(
+  new Set([
+    ...(process.env.CLIENT_URL || 'http://localhost:5173')
+      .split(',')
+      .map(normalizeOrigin)
+      .filter(Boolean),
+    'http://localhost:5173',
+  ])
+);
 
 app.use(
   cors({
     origin: (origin, callback) => {
-      // Allow requests with no origin (curl, mobile WebView, same-origin) or matching CLIENT_URL
-      if (!origin || allowedOrigins.includes('*') || allowedOrigins.includes(origin)) {
+      // Allow requests with no origin (curl, mobile WebView, health checks) or allowed origins
+      if (
+        !origin ||
+        allowedOrigins.includes('*') ||
+        allowedOrigins.includes(normalizeOrigin(origin))
+      ) {
         return callback(null, true);
       }
-      return callback(null, true); // Flexible in local/LAN mobile testing; tighten in production if needed
+      return callback(null, false);
     },
     credentials: true,
   })
@@ -59,8 +69,8 @@ async function startServer() {
     console.log(
       `[Airumni Server] Connected to MongoDB (${mongoose.connection.host}/${mongoose.connection.name})`
     );
-    app.listen(PORT, () => {
-      console.log(`[Airumni Server] Listening on http://localhost:${PORT}`);
+    app.listen(PORT, '0.0.0.0', () => {
+      console.log(`[Airumni Server] Listening on http://0.0.0.0:${PORT}`);
     });
   } catch (err) {
     console.error('[Airumni Server] Failed to connect to MongoDB:', err.message);
