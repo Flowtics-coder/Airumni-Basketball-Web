@@ -277,7 +277,7 @@ export function MyTeamCard2K({ player, flipped = false, onToggleFlip }) {
               </div>
 
               <div className="flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-slate-400 px-1">
-                <span>AIRUMNI 2K</span>
+                <span>AIRUMNI</span>
                 <span className="inline-flex items-center gap-1 text-amber-400">
                   <RotateCw className="w-3 h-3" />
                   {t('cards.flipToBack')}

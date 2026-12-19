@@ -776,7 +776,7 @@ export function AdminPage() {
               </div>
               <div>
                 <label className="block text-[11px] font-bold uppercase text-slate-500 mb-1">
-                  2K Archetype
+                  Archetype
                 </label>
                 <CustomSelect
                   value={playerForm.archetype}

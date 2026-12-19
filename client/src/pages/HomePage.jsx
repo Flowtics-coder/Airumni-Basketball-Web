@@ -101,10 +101,10 @@ export function HomePage() {
         <div className="absolute -right-12 -top-12 w-56 h-56 rounded-full bg-amber-500/15 blur-3xl pointer-events-none" />
         <div className="absolute -left-12 -bottom-16 w-56 h-56 rounded-full bg-orange-600/15 blur-3xl pointer-events-none" />
 
-        <div className="relative z-10 grid grid-cols-1 lg:grid-cols-12 gap-6 items-center">
-          <div className="lg:col-span-6 space-y-5">
+        <div className="relative z-10 grid grid-cols-1 xl:grid-cols-12 gap-5 xl:gap-6 items-center">
+          <div className="xl:col-span-7 space-y-5">
             <div className="flex items-center gap-3.5">
-              <div className="w-12 h-12 sm:w-14 sm:h-14 rounded-2xl bg-gradient-to-br from-amber-500 to-orange-600 flex items-center justify-center shadow-lg shadow-amber-500/25">
+              <div className="w-12 h-12 sm:w-14 sm:h-14 rounded-2xl bg-gradient-to-br from-amber-500 to-orange-600 flex items-center justify-center shadow-lg shadow-amber-500/25 shrink-0">
                 <Flame className="w-7 h-7 sm:w-8 sm:h-8 text-slate-950 stroke-[2.4]" />
               </div>
               <h1 className="font-display text-4xl sm:text-6xl font-bold uppercase tracking-wider text-white">
@@ -112,40 +112,40 @@ export function HomePage() {
               </h1>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2.5">
+            <div className="flex flex-wrap items-center gap-2">
               <Link
                 to="/roster"
-                className="min-h-11 px-4 rounded-xl bg-gradient-to-r from-amber-500 to-orange-600 hover:from-amber-400 hover:to-orange-500 text-slate-950 font-bold text-sm inline-flex items-center gap-2 transition-all"
+                className="min-h-11 px-3.5 rounded-xl bg-gradient-to-r from-amber-500 to-orange-600 hover:from-amber-400 hover:to-orange-500 text-slate-950 font-bold text-sm inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-all"
               >
-                <Users className="w-4 h-4" />
+                <Users className="w-4 h-4 shrink-0" />
                 {t('nav.roster')} ({data?.rosterCounts?.total ?? 8})
               </Link>
               <Link
                 to="/cards"
-                className="min-h-11 px-4 rounded-xl border border-amber-500/40 bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 font-bold text-sm inline-flex items-center gap-2 transition-all"
+                className="min-h-11 px-3.5 rounded-xl border border-amber-500/40 bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 font-bold text-sm inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-all"
               >
-                <Layers className="w-4 h-4 text-amber-400" />
+                <Layers className="w-4 h-4 text-amber-400 shrink-0" />
                 {t('nav.cards')}
               </Link>
               <Link
                 to="/stats"
-                className="min-h-11 px-4 rounded-xl border border-slate-700 bg-white/5 hover:bg-white/10 text-white font-semibold text-sm inline-flex items-center gap-2 transition-all"
+                className="min-h-11 px-3.5 rounded-xl border border-slate-700 bg-white/5 hover:bg-white/10 text-white font-semibold text-sm inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-all"
               >
-                <BarChart3 className="w-4 h-4 text-amber-400" />
+                <BarChart3 className="w-4 h-4 text-amber-400 shrink-0" />
                 {t('nav.stats')}
               </Link>
               <Link
                 to="/compare"
-                className="min-h-11 px-4 rounded-xl border border-slate-700 bg-white/5 hover:bg-white/10 text-white font-semibold text-sm inline-flex items-center gap-2 transition-all"
+                className="min-h-11 px-3.5 rounded-xl border border-slate-700 bg-white/5 hover:bg-white/10 text-white font-semibold text-sm inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-all"
               >
-                <GitCompare className="w-4 h-4 text-cyan-400" />
+                <GitCompare className="w-4 h-4 text-cyan-400 shrink-0" />
                 {t('nav.compare')}
               </Link>
             </div>
           </div>
 
           {/* Featured Active Tournament OR Latest Friendly Highlight */}
-          <div className="lg:col-span-6 grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+          <div className="xl:col-span-5 grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div className="rounded-2xl border border-slate-800 bg-[#141821]/90 p-4 flex flex-col justify-between">
               <div>
                 <span className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-amber-400 mb-2">
