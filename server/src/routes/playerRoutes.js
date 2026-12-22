@@ -153,7 +153,7 @@ router.put('/:id', requireAuth, requireAdmin, validateBody(playerSchema), async 
         date: new Date(),
         ovr: doc.ovr,
         source: doc.evaluationMode === 'stats_assisted' ? 'stats_auto' : 'manual',
-        note: ratingNote || (prevEvaluated ? `Adjusted OVR (${prevOvr ?? 'TBE'} → ${doc.ovr})` : 'First NBA 2K evaluation'),
+        note: ratingNote || (prevEvaluated ? `Adjusted OVR (${prevOvr ?? 'TBE'} → ${doc.ovr})` : 'First OVR evaluation'),
       });
       await doc.save();
     }

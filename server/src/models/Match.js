@@ -71,6 +71,7 @@ const matchSchema = new mongoose.Schema(
     round: { type: Number, default: 1 },
     roundLabel: { type: String, default: '' },
     matchOrder: { type: Number, default: 1 },
+    bracketSlot: { type: Number, default: null },
     status: {
       type: String,
       enum: ['scheduled', 'live', 'completed'],

@@ -1,11 +1,13 @@
 import express from 'express';
 import { Match } from '../models/Match.js';
-import { normalizeBoxScoreEntry } from '../models/schemas/boxScoreSchema.js';
+import { Tournament } from '../models/Tournament.js';
+import { sanitizeBoxScoreList } from '../models/schemas/boxScoreSchema.js';
 import { requireAdmin, requireAuth } from '../middleware/auth.js';
 import { validateBody } from '../middleware/errorHandler.js';
 import { kotcActionSchema, timerActionSchema } from '../validators/schemas.js';
 import { applyKotcEvent, initializeKotcSession } from '../services/kotcAndScheduleService.js';
 import { applyTimerAction } from '../services/timerService.js';
+import { syncTournamentCompletionAndAwards } from '../services/statsService.js';
 
 const router = express.Router();
 
@@ -21,6 +23,49 @@ function populateMatchQuery(query) {
     .populate('boxScore.playerId', 'fullName nickname jerseyNumber primaryPosition');
 }
 
+async function resolveSingleElimTarget(matchDoc) {
+  if (!matchDoc.tournamentId) return null;
+  if (matchDoc.format === 'kotc' || matchDoc.format === '2v2_individual') return null;
+
+  // STRICT GUARD: Only advance bracket winners inside `single_elim` tournaments!
+  // Never run this for `round_robin`, `rotating_pairs` (`2v2_individual`), or `kotc_session`.
+  const tournament = await Tournament.findById(matchDoc.tournamentId).select('mode format').lean();
+  if (!tournament || tournament.mode !== 'single_elim') return null;
+
+  const roundMatches = await Match.find({
+    tournamentId: matchDoc.tournamentId,
+    round: matchDoc.round,
+  })
+    .sort({ bracketSlot: 1, matchOrder: 1 })
+    .lean();
+
+  const nextRoundMatches = await Match.find({
+    tournamentId: matchDoc.tournamentId,
+    round: matchDoc.round + 1,
+  }).sort({ bracketSlot: 1, matchOrder: 1 });
+
+  if (nextRoundMatches.length === 0) return null;
+
+  const idxInRound = roundMatches.findIndex((m) => String(m._id) === String(matchDoc._id));
+  if (idxInRound < 0) return null;
+
+  // Prefer explicit `bracketSlot` so brackets with Round 1 byes never overwrite a bye winner
+  const slotIdx =
+    typeof matchDoc.bracketSlot === 'number' && !Number.isNaN(matchDoc.bracketSlot)
+      ? matchDoc.bracketSlot
+      : idxInRound;
+
+  const targetMatchIdx = Math.floor(slotIdx / 2);
+  const targetSlot = slotIdx % 2 === 0 ? 'sideA' : 'sideB';
+  const targetMatch =
+    nextRoundMatches.find(
+      (m) => typeof m.bracketSlot === 'number' && m.bracketSlot === targetMatchIdx
+    ) || nextRoundMatches[targetMatchIdx];
+
+  if (!targetMatch) return null;
+  return { targetMatch, targetSlot };
+}
+
 async function maybeAdvanceSingleElimWinner(matchDoc) {
   if (!matchDoc.tournamentId || matchDoc.status !== 'completed') return;
   const sA = Number(matchDoc.sideA?.score || 0);
@@ -32,28 +77,11 @@ async function maybeAdvanceSingleElimWinner(matchDoc) {
     return;
   }
 
-  // Check if tournament is single_elim and has a next round match with TBD slot
-  const roundMatches = await Match.find({
-    tournamentId: matchDoc.tournamentId,
-    round: matchDoc.round,
-  })
-    .sort({ matchOrder: 1 })
-    .lean();
+  const resolved = await resolveSingleElimTarget(matchDoc);
+  if (!resolved) return;
 
-  const nextRoundMatches = await Match.find({
-    tournamentId: matchDoc.tournamentId,
-    round: matchDoc.round + 1,
-  }).sort({ matchOrder: 1 });
-
-  if (nextRoundMatches.length === 0) return;
-
-  const idxInRound = roundMatches.findIndex((m) => String(m._id) === String(matchDoc._id));
-  if (idxInRound < 0) return;
-
-  const targetMatchIdx = Math.floor(idxInRound / 2);
-  const targetSlot = idxInRound % 2 === 0 ? 'sideA' : 'sideB';
-  const targetMatch = nextRoundMatches[targetMatchIdx];
-  if (!targetMatch || targetMatch.status === 'completed') return;
+  const { targetMatch, targetSlot } = resolved;
+  if (targetMatch.status === 'completed') return;
 
   targetMatch[targetSlot] = {
     entryId: winningSide.entryId,
@@ -62,6 +90,32 @@ async function maybeAdvanceSingleElimWinner(matchDoc) {
     score: targetMatch[targetSlot]?.score || 0,
   };
   await targetMatch.save();
+}
+
+async function maybeRevertSingleElimAdvancement(matchDoc) {
+  if (!matchDoc.tournamentId || matchDoc.status === 'completed') return;
+  const resolved = await resolveSingleElimTarget(matchDoc);
+  if (!resolved) return;
+
+  const { targetMatch, targetSlot } = resolved;
+  if (targetMatch.status !== 'scheduled') return;
+
+  const candidateEntryIds = [matchDoc.sideA?.entryId, matchDoc.sideB?.entryId]
+    .filter(Boolean)
+    .map(String);
+  const currentSlotEntryId = targetMatch[targetSlot]?.entryId
+    ? String(targetMatch[targetSlot].entryId)
+    : null;
+
+  if (currentSlotEntryId && candidateEntryIds.includes(currentSlotEntryId)) {
+    targetMatch[targetSlot] = {
+      entryId: null,
+      name: 'TBD',
+      playerIds: [],
+      score: 0,
+    };
+    await targetMatch.save();
+  }
 }
 
 // GET /api/matches
@@ -124,7 +178,7 @@ router.post('/', requireAuth, requireAdmin, async (req, res, next) => {
     }
 
     if (Array.isArray(payload.boxScore)) {
-      payload.boxScore = payload.boxScore.map((b) => normalizeBoxScoreEntry(b, pointSystem));
+      payload.boxScore = sanitizeBoxScoreList(payload.boxScore, pointSystem);
     }
 
     if (payload.status === 'completed' && payload.format !== 'kotc') {
@@ -138,6 +192,9 @@ router.post('/', requireAuth, requireAdmin, async (req, res, next) => {
     const created = await Match.create(payload);
     if (created.status === 'completed') {
       await maybeAdvanceSingleElimWinner(created);
+    }
+    if (created.tournamentId) {
+      await syncTournamentCompletionAndAwards(created.tournamentId);
     }
 
     const populated = await populateMatchQuery(Match.findById(created._id)).lean();
@@ -176,6 +233,8 @@ router.put('/:id', requireAuth, requireAdmin, async (req, res, next) => {
       'oppBoxTotals',
     ];
 
+    const wasCompleted = doc.status === 'completed';
+
     for (const key of updatable) {
       if (req.body[key] !== undefined) {
         doc[key] = req.body[key];
@@ -184,7 +243,7 @@ router.put('/:id', requireAuth, requireAdmin, async (req, res, next) => {
 
     const pointSystem = doc.scoringConfig?.pointSystem || '1_2';
     if (Array.isArray(req.body.boxScore)) {
-      doc.boxScore = req.body.boxScore.map((b) => normalizeBoxScoreEntry(b, pointSystem));
+      doc.boxScore = sanitizeBoxScoreList(req.body.boxScore, pointSystem);
     }
 
     if (doc.status === 'completed' && doc.format !== 'kotc') {
@@ -193,6 +252,9 @@ router.put('/:id', requireAuth, requireAdmin, async (req, res, next) => {
       doc.winnerSide = sA > sB ? 'A' : sB > sA ? 'B' : 'D';
       doc.winnerEntryId =
         sA > sB ? doc.sideA?.entryId || null : sB > sA ? doc.sideB?.entryId || null : null;
+    } else if (doc.status !== 'completed') {
+      doc.winnerSide = null;
+      doc.winnerEntryId = null;
     }
 
     // Pause clock automatically when marking match completed
@@ -203,6 +265,11 @@ router.put('/:id', requireAuth, requireAdmin, async (req, res, next) => {
     await doc.save();
     if (doc.status === 'completed') {
       await maybeAdvanceSingleElimWinner(doc);
+    } else if (wasCompleted) {
+      await maybeRevertSingleElimAdvancement(doc);
+    }
+    if (doc.tournamentId) {
+      await syncTournamentCompletionAndAwards(doc.tournamentId);
     }
 
     const populated = await populateMatchQuery(Match.findById(doc._id)).lean();
@@ -249,6 +316,11 @@ router.post(
       if (doc.format !== 'kotc' && doc.matchType !== 'kotc_session') {
         return res.status(400).json({ message: 'This match is not a KOTC session.' });
       }
+      if (doc.status === 'completed' && req.body.type !== 'undo') {
+        return res
+          .status(400)
+          .json({ message: 'Cannot record actions on a completed KOTC session. Reopen first.' });
+      }
       if (doc.status === 'scheduled' && req.body.type !== 'undo') {
         doc.status = 'live';
       }
@@ -273,6 +345,9 @@ router.delete('/:id', requireAuth, requireAdmin, async (req, res, next) => {
     const deleted = await Match.findByIdAndDelete(req.params.id);
     if (!deleted) {
       return res.status(404).json({ message: 'Match not found.' });
+    }
+    if (deleted.tournamentId) {
+      await syncTournamentCompletionAndAwards(deleted.tournamentId);
     }
     return res.json({ message: 'Match deleted successfully.' });
   } catch (err) {

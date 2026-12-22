@@ -13,6 +13,7 @@ import { ComparePage } from './pages/ComparePage.jsx';
 import { StatsPage } from './pages/StatsPage.jsx';
 import { InternalPage } from './pages/InternalPage.jsx';
 import { TournamentDetailPage } from './pages/TournamentDetailPage.jsx';
+import { ChampionsPage } from './pages/ChampionsPage.jsx';
 import { FriendliesPage } from './pages/FriendliesPage.jsx';
 import { MatchDetailAndLivePage } from './pages/MatchDetailAndLivePage.jsx';
 import { AdminPage } from './pages/AdminPage.jsx';
@@ -33,6 +34,7 @@ export default function App() {
                 <Route path="/stats" element={<StatsPage />} />
                 <Route path="/internal" element={<InternalPage />} />
                 <Route path="/internal/:id" element={<TournamentDetailPage />} />
+                <Route path="/champions" element={<ChampionsPage />} />
                 <Route path="/friendlies" element={<FriendliesPage />} />
                 <Route path="/matches/:source/:id" element={<MatchDetailAndLivePage />} />
                 <Route path="/admin" element={<AdminPage />} />

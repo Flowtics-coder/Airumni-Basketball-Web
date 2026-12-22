@@ -71,11 +71,25 @@ export function ProgressiveBoxScoreEditor({
       base[field] = numOrNull(rawVal);
     }
 
-    // Auto-calculate PTS when Shooting Splits are edited
+    // If Admin manually edits PTS, disable autoCalcPts so backend respects manual override
+    if (field === 'pts') {
+      base.autoCalcPts = false;
+    }
+
+    // Auto-calculate PTS & keep attempts >= makes when Shooting Splits are edited
     if (['insideFgm', 'outsideFgm', 'ftm'].includes(field)) {
       const inM = Number(base.insideFgm || 0);
       const outM = Number(base.outsideFgm || 0);
       const ftM = Number(base.ftm || 0);
+      if (field === 'insideFgm' && base.insideFgm !== null && (base.insideFga === null || base.insideFga === undefined || base.insideFga < inM)) {
+        base.insideFga = inM;
+      }
+      if (field === 'outsideFgm' && base.outsideFgm !== null && (base.outsideFga === null || base.outsideFga === undefined || base.outsideFga < outM)) {
+        base.outsideFga = outM;
+      }
+      if (field === 'ftm' && base.ftm !== null && (base.fta === null || base.fta === undefined || base.fta < ftM)) {
+        base.fta = ftM;
+      }
       base.pts = inM * insideW + outM * outsideW + ftM;
       base.autoCalcPts = true;
     }

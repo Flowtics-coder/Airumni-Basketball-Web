@@ -30,14 +30,30 @@ export function MatchDetailAndLivePage() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [statusBanner, setStatusBanner] = useState('');
+  const [scoreInputA, setScoreInputA] = useState('0');
+  const [scoreInputB, setScoreInputB] = useState('0');
+
+  const syncScoreInputs = useCallback(
+    (m) => {
+      if (!m) return;
+      const a = isFriendly ? m.ourTeam?.score ?? 0 : m.sideA?.score ?? 0;
+      const b = isFriendly ? m.opponent?.score ?? 0 : m.sideB?.score ?? 0;
+      setScoreInputA(String(a));
+      setScoreInputB(String(b));
+    },
+    [isFriendly]
+  );
 
   const loadMatch = useCallback(() => {
     setLoading(true);
     apiFetch(apiBase)
-      .then((res) => setMatch(res.match))
+      .then((res) => {
+        setMatch(res.match);
+        syncScoreInputs(res.match);
+      })
       .catch(() => setMatch(null))
       .finally(() => setLoading(false));
-  }, [apiBase]);
+  }, [apiBase, syncScoreInputs]);
 
   useEffect(() => {
     loadMatch();
@@ -95,17 +111,40 @@ export function MatchDetailAndLivePage() {
     return [...listA, ...listB];
   }, [match, isFriendly, isKotc, t]);
 
-  const persistMatchUpdates = async (patch) => {
+  const persistMatchUpdates = async (patch, options = {}) => {
+    const { silent = false, mergeKeys = null } = options;
     setSaving(true);
-    setStatusBanner('');
+    if (!silent) setStatusBanner('');
     try {
       const res = await apiFetch(apiBase, {
         method: 'PUT',
         body: JSON.stringify(patch),
       });
-      setMatch(res.match);
-      setStatusBanner('Saved!');
-      setTimeout(() => setStatusBanner(''), 2000);
+      if (Array.isArray(mergeKeys) && mergeKeys.length > 0) {
+        setMatch((prev) => {
+          if (!prev) return res.match;
+          const merged = { ...prev };
+          for (const k of mergeKeys) {
+            if (res.match[k] !== undefined) merged[k] = res.match[k];
+          }
+          return merged;
+        });
+        if (mergeKeys.includes('sideA') || mergeKeys.includes('ourTeam')) {
+          const a = isFriendly ? res.match.ourTeam?.score ?? 0 : res.match.sideA?.score ?? 0;
+          setScoreInputA(String(a));
+        }
+        if (mergeKeys.includes('sideB') || mergeKeys.includes('opponent')) {
+          const b = isFriendly ? res.match.opponent?.score ?? 0 : res.match.sideB?.score ?? 0;
+          setScoreInputB(String(b));
+        }
+      } else {
+        setMatch(res.match);
+        syncScoreInputs(res.match);
+      }
+      if (!silent) {
+        setStatusBanner(t('live.savedSuccess'));
+        setTimeout(() => setStatusBanner(''), 2000);
+      }
     } catch (err) {
       setStatusBanner(err.message);
     } finally {
@@ -119,7 +158,17 @@ export function MatchDetailAndLivePage() {
         method: 'POST',
         body: JSON.stringify({ action, ...extra }),
       });
-      setMatch(res.match);
+      // Preserve unsaved local Box Score / guest edits while updating live clock & status
+      setMatch((prev) =>
+        prev
+          ? {
+              ...prev,
+              timerState: res.match.timerState,
+              timerConfig: res.match.timerConfig,
+              status: res.match.status,
+            }
+          : res.match
+      );
     } catch (err) {
       setStatusBanner(err.message);
     }
@@ -147,48 +196,103 @@ export function MatchDetailAndLivePage() {
     };
     setMatch((prev) => ({ ...prev, scoringConfig: updatedConfig }));
     if (isAdmin) {
-      persistMatchUpdates({ scoringConfig: updatedConfig });
+      persistMatchUpdates(
+        { scoringConfig: updatedConfig },
+        { silent: true, mergeKeys: ['scoringConfig'] }
+      );
     }
   };
 
-  const adjustTeamScore = (which, delta) => {
+  const setTeamScoreDirect = (which, targetScore) => {
+    const cleanScore = Math.max(0, Number.isNaN(Number(targetScore)) ? 0 : Math.floor(Number(targetScore)));
+    if (which === 'A') setScoreInputA(String(cleanScore));
+    else setScoreInputB(String(cleanScore));
+
     if (isFriendly) {
       if (which === 'A') {
-        const nextScore = Math.max(0, Number(match.ourTeam?.score || 0) + delta);
         const nextOur = {
           ...match.ourTeam,
           playerIds: (match.ourTeam?.playerIds || []).map((p) => p._id || p),
-          score: nextScore,
+          score: cleanScore,
         };
-        setMatch((prev) => ({ ...prev, ourTeam: { ...prev.ourTeam, score: nextScore } }));
-        persistMatchUpdates({
-          ourTeam: nextOur,
-          status: match.status === 'scheduled' ? 'live' : match.status,
-        });
+        setMatch((prev) => ({ ...prev, ourTeam: { ...prev.ourTeam, score: cleanScore } }));
+        persistMatchUpdates(
+          {
+            ourTeam: nextOur,
+            status: match.status === 'scheduled' ? 'live' : match.status,
+          },
+          { silent: true, mergeKeys: ['ourTeam', 'status', 'result'] }
+        );
       } else {
-        const nextScore = Math.max(0, Number(match.opponent?.score || 0) + delta);
-        const nextOpp = { ...match.opponent, score: nextScore };
+        const nextOpp = { ...match.opponent, score: cleanScore };
         setMatch((prev) => ({ ...prev, opponent: nextOpp }));
-        persistMatchUpdates({
-          opponent: nextOpp,
-          status: match.status === 'scheduled' ? 'live' : match.status,
-        });
+        persistMatchUpdates(
+          {
+            opponent: nextOpp,
+            status: match.status === 'scheduled' ? 'live' : match.status,
+          },
+          { silent: true, mergeKeys: ['opponent', 'status', 'result'] }
+        );
       }
     } else {
       const key = which === 'A' ? 'sideA' : 'sideB';
       const curSide = match[key] || {};
-      const nextScore = Math.max(0, Number(curSide.score || 0) + delta);
       const cleanSide = {
         ...curSide,
         playerIds: (curSide.playerIds || []).map((p) => p._id || p),
-        score: nextScore,
+        score: cleanScore,
       };
-      setMatch((prev) => ({ ...prev, [key]: { ...prev[key], score: nextScore } }));
-      persistMatchUpdates({
-        [key]: cleanSide,
-        status: match.status === 'scheduled' ? 'live' : match.status,
-      });
+      setMatch((prev) => ({ ...prev, [key]: { ...prev[key], score: cleanScore } }));
+      persistMatchUpdates(
+        {
+          [key]: cleanSide,
+          status: match.status === 'scheduled' ? 'live' : match.status,
+        },
+        { silent: true, mergeKeys: [key, 'status', 'winnerSide', 'winnerEntryId'] }
+      );
     }
+  };
+
+  const adjustTeamScore = (which, delta) => {
+    const current =
+      which === 'A'
+        ? isFriendly
+          ? Number(match.ourTeam?.score || 0)
+          : Number(match.sideA?.score || 0)
+        : isFriendly
+        ? Number(match.opponent?.score || 0)
+        : Number(match.sideB?.score || 0);
+    setTeamScoreDirect(which, Math.max(0, current + delta));
+  };
+
+  const handleScoreInputChange = (which, rawVal) => {
+    const digitsOnly = rawVal.replace(/[^\d]/g, '');
+    const normalized = digitsOnly.replace(/^0+(\d)/, '$1');
+    const numeric = normalized === '' ? 0 : Math.min(999, Number(normalized));
+
+    if (which === 'A') {
+      setScoreInputA(normalized);
+      if (isFriendly) {
+        setMatch((prev) => ({ ...prev, ourTeam: { ...prev.ourTeam, score: numeric } }));
+      } else {
+        setMatch((prev) => ({ ...prev, sideA: { ...prev.sideA, score: numeric } }));
+      }
+    } else {
+      setScoreInputB(normalized);
+      if (isFriendly) {
+        setMatch((prev) => ({ ...prev, opponent: { ...prev.opponent, score: numeric } }));
+      } else {
+        setMatch((prev) => ({ ...prev, sideB: { ...prev.sideB, score: numeric } }));
+      }
+    }
+  };
+
+  const commitScoreInput = (which) => {
+    const raw = which === 'A' ? scoreInputA : scoreInputB;
+    const numeric = raw === '' ? 0 : Math.min(999, Math.max(0, parseInt(raw, 10) || 0));
+    if (which === 'A') setScoreInputA(String(numeric));
+    else setScoreInputB(String(numeric));
+    setTeamScoreDirect(which, numeric);
   };
 
   if (loading) {
@@ -219,6 +323,39 @@ export function MatchDetailAndLivePage() {
   };
   const idOf = (pOrId) => (typeof pOrId === 'object' ? String(pOrId?._id) : String(pOrId));
 
+  const buildFullSavePayload = (extraPatch = {}) => {
+    const payload = {
+      scoringConfig: match.scoringConfig,
+      boxScore: (match.boxScore || []).map((b) => ({
+        ...b,
+        playerId: b.playerId?._id || b.playerId || null,
+      })),
+      ...extraPatch,
+    };
+    if (isFriendly) {
+      payload.ourTeam = {
+        ...match.ourTeam,
+        playerIds: (match.ourTeam?.playerIds || []).map((p) => p._id || p),
+      };
+      payload.opponent = match.opponent;
+    } else if (isKotc) {
+      payload.kotcStandings = (match.kotcStandings || []).map((s) => ({
+        ...s,
+        playerId: idOf(s.playerId),
+      }));
+    } else {
+      payload.sideA = {
+        ...match.sideA,
+        playerIds: (match.sideA?.playerIds || []).map((p) => p._id || p),
+      };
+      payload.sideB = {
+        ...match.sideB,
+        playerIds: (match.sideB?.playerIds || []).map((p) => p._id || p),
+      };
+    }
+    return payload;
+  };
+
   return (
     <div className="space-y-6">
       {/* Top Bar */}
@@ -248,12 +385,15 @@ export function MatchDetailAndLivePage() {
           {isAdmin && (
             <button
               type="button"
+              disabled={saving}
               onClick={() =>
-                persistMatchUpdates({
-                  status: match.status === 'completed' ? 'live' : 'completed',
-                })
+                persistMatchUpdates(
+                  buildFullSavePayload({
+                    status: match.status === 'completed' ? 'live' : 'completed',
+                  })
+                )
               }
-              className={`min-h-11 px-4 rounded-xl font-bold text-xs inline-flex items-center gap-1.5 ${
+              className={`min-h-11 px-4 rounded-xl font-bold text-xs inline-flex items-center gap-1.5 disabled:opacity-50 ${
                 match.status === 'completed'
                   ? 'bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-200'
                   : 'bg-emerald-500 text-slate-950'
@@ -533,12 +673,15 @@ export function MatchDetailAndLivePage() {
                               value={st.points}
                               onChange={(e) => {
                                 const val = Number(e.target.value || 0);
-                                const nextList = match.kotcStandings.map((item) =>
-                                  idOf(item.playerId) === idOf(st.playerId)
-                                    ? { ...item, playerId: idOf(item.playerId), points: val }
-                                    : { ...item, playerId: idOf(item.playerId) }
-                                );
-                                setMatch((prev) => ({ ...prev, kotcStandings: nextList }));
+                                const targetId = idOf(st.playerId);
+                                setMatch((prev) => ({
+                                  ...prev,
+                                  kotcStandings: (prev.kotcStandings || []).map((item) =>
+                                    idOf(item.playerId) === targetId
+                                      ? { ...item, points: val }
+                                      : item
+                                  ),
+                                }));
                               }}
                               className="w-16 min-h-9 px-2 text-right rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#0B0D12]"
                             />
@@ -572,29 +715,52 @@ export function MatchDetailAndLivePage() {
             {/* Side A / Airumni */}
             <div className="text-center space-y-3">
               <h2 className="font-display text-xl sm:text-2xl font-bold uppercase">{sideAName}</h2>
-              <div className="font-display text-5xl sm:text-6xl font-bold text-amber-500">
-                {scoreA}
-              </div>
+              {isAdmin && match.status !== 'completed' ? (
+                <div className="flex justify-center">
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    aria-label={`${sideAName} score`}
+                    value={scoreInputA}
+                    onFocus={(e) => e.target.select()}
+                    onChange={(e) => handleScoreInputChange('A', e.target.value)}
+                    onBlur={() => commitScoreInput('A')}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.currentTarget.blur();
+                      }
+                    }}
+                    className="w-28 sm:w-32 py-1 rounded-2xl border border-slate-200 dark:border-slate-700/80 bg-slate-50 dark:bg-[#0B0D12] hover:border-amber-500/60 focus:border-amber-500 focus:ring-2 focus:ring-amber-500/20 focus:outline-none text-center font-display text-5xl sm:text-6xl font-bold text-amber-500 transition-all"
+                  />
+                </div>
+              ) : (
+                <div className="font-display text-5xl sm:text-6xl font-bold text-amber-500">
+                  {scoreA}
+                </div>
+              )}
               {isAdmin && match.status !== 'completed' && (
                 <div className="flex items-center justify-center gap-2">
                   <button
                     type="button"
+                    disabled={saving}
                     onClick={() => adjustTeamScore('A', insidePts)}
-                    className="min-h-11 min-w-12 px-3 rounded-xl bg-amber-500 text-slate-950 font-extrabold text-sm"
+                    className="min-h-11 min-w-12 px-3 rounded-xl bg-amber-500 text-slate-950 font-extrabold text-sm disabled:opacity-50"
                   >
                     +{insidePts}
                   </button>
                   <button
                     type="button"
+                    disabled={saving}
                     onClick={() => adjustTeamScore('A', outsidePts)}
-                    className="min-h-11 min-w-12 px-3 rounded-xl bg-orange-500 text-white font-extrabold text-sm"
+                    className="min-h-11 min-w-12 px-3 rounded-xl bg-orange-500 text-white font-extrabold text-sm disabled:opacity-50"
                   >
                     +{outsidePts}
                   </button>
                   <button
                     type="button"
+                    disabled={saving}
                     onClick={() => adjustTeamScore('A', -1)}
-                    className="min-h-11 min-w-11 px-3 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-bold"
+                    className="min-h-11 min-w-11 px-3 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-bold disabled:opacity-50"
                   >
                     -1
                   </button>
@@ -609,34 +775,62 @@ export function MatchDetailAndLivePage() {
                   {t('common.targetScore')}: {match.scoringConfig.targetScore}
                 </div>
               )}
+              {isAdmin && match.status !== 'completed' && (
+                <div className="text-[11px] font-sans font-medium text-slate-400 dark:text-slate-500 mt-1.5">
+                  {t('live.quickScoreHint')}
+                </div>
+              )}
             </div>
 
             {/* Side B / Opponent */}
             <div className="text-center space-y-3">
               <h2 className="font-display text-xl sm:text-2xl font-bold uppercase">{sideBName}</h2>
-              <div className="font-display text-5xl sm:text-6xl font-bold text-cyan-400">
-                {scoreB}
-              </div>
+              {isAdmin && match.status !== 'completed' ? (
+                <div className="flex justify-center">
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    aria-label={`${sideBName} score`}
+                    value={scoreInputB}
+                    onFocus={(e) => e.target.select()}
+                    onChange={(e) => handleScoreInputChange('B', e.target.value)}
+                    onBlur={() => commitScoreInput('B')}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.currentTarget.blur();
+                      }
+                    }}
+                    className="w-28 sm:w-32 py-1 rounded-2xl border border-slate-200 dark:border-slate-700/80 bg-slate-50 dark:bg-[#0B0D12] hover:border-cyan-500/60 focus:border-cyan-500 focus:ring-2 focus:ring-cyan-500/20 focus:outline-none text-center font-display text-5xl sm:text-6xl font-bold text-cyan-400 transition-all"
+                  />
+                </div>
+              ) : (
+                <div className="font-display text-5xl sm:text-6xl font-bold text-cyan-400">
+                  {scoreB}
+                </div>
+              )}
               {isAdmin && match.status !== 'completed' && (
                 <div className="flex items-center justify-center gap-2">
                   <button
                     type="button"
+                    disabled={saving}
                     onClick={() => adjustTeamScore('B', insidePts)}
-                    className="min-h-11 min-w-12 px-3 rounded-xl bg-cyan-500 text-slate-950 font-extrabold text-sm"
+                    className="min-h-11 min-w-12 px-3 rounded-xl bg-cyan-500 text-slate-950 font-extrabold text-sm disabled:opacity-50"
                   >
                     +{insidePts}
                   </button>
                   <button
                     type="button"
+                    disabled={saving}
                     onClick={() => adjustTeamScore('B', outsidePts)}
-                    className="min-h-11 min-w-12 px-3 rounded-xl bg-sky-600 text-white font-extrabold text-sm"
+                    className="min-h-11 min-w-12 px-3 rounded-xl bg-sky-600 text-white font-extrabold text-sm disabled:opacity-50"
                   >
                     +{outsidePts}
                   </button>
                   <button
                     type="button"
+                    disabled={saving}
                     onClick={() => adjustTeamScore('B', -1)}
-                    className="min-h-11 min-w-11 px-3 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-bold"
+                    className="min-h-11 min-w-11 px-3 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-bold disabled:opacity-50"
                   >
                     -1
                   </button>
@@ -663,51 +857,28 @@ export function MatchDetailAndLivePage() {
             sideBScore={scoreB}
             isFriendly={isFriendly}
             guestPlayers={match.ourTeam?.guestPlayers || []}
-            onAddGuest={(newGuest) =>
+            onAddGuest={(newGuest) => {
+              const nextGuests = [...(match.ourTeam?.guestPlayers || []), newGuest];
+              const nextOur = {
+                ...match.ourTeam,
+                playerIds: (match.ourTeam?.playerIds || []).map((p) => p._id || p),
+                guestPlayers: nextGuests,
+              };
               setMatch((prev) => ({
                 ...prev,
                 ourTeam: {
                   ...prev.ourTeam,
-                  guestPlayers: [...(prev.ourTeam?.guestPlayers || []), newGuest],
+                  guestPlayers: nextGuests,
                 },
-              }))
-            }
+              }));
+              persistMatchUpdates({ ourTeam: nextOur });
+            }}
           />
 
           <button
             type="button"
             disabled={saving}
-            onClick={() => {
-              const payload = {
-                scoringConfig: match.scoringConfig,
-                boxScore: (match.boxScore || []).map((b) => ({
-                  ...b,
-                  playerId: b.playerId?._id || b.playerId || null,
-                })),
-              };
-              if (isFriendly) {
-                payload.ourTeam = {
-                  ...match.ourTeam,
-                  playerIds: (match.ourTeam?.playerIds || []).map((p) => p._id || p),
-                };
-                payload.opponent = match.opponent;
-              } else if (isKotc) {
-                payload.kotcStandings = (match.kotcStandings || []).map((s) => ({
-                  ...s,
-                  playerId: idOf(s.playerId),
-                }));
-              } else {
-                payload.sideA = {
-                  ...match.sideA,
-                  playerIds: (match.sideA?.playerIds || []).map((p) => p._id || p),
-                };
-                payload.sideB = {
-                  ...match.sideB,
-                  playerIds: (match.sideB?.playerIds || []).map((p) => p._id || p),
-                };
-              }
-              persistMatchUpdates(payload);
-            }}
+            onClick={() => persistMatchUpdates(buildFullSavePayload())}
             className="w-full min-h-12 rounded-2xl bg-gradient-to-r from-amber-500 to-orange-600 hover:from-amber-400 hover:to-orange-500 text-slate-950 font-extrabold text-sm inline-flex items-center justify-center gap-2 shadow-lg"
           >
             <Save className="w-4 h-4" />
@@ -715,8 +886,20 @@ export function MatchDetailAndLivePage() {
           </button>
         </div>
       ) : (
-        /* Public Read-Only Box Score View */
-        match.boxScore?.length > 0 && (
+        /* Public Read-Only Box Score View (only shown when match has recorded individual stats) */
+        match.boxScore?.some(
+          (b) =>
+            Number(b.pts || 0) > 0 ||
+            Number(b.insideFga || 0) > 0 ||
+            Number(b.outsideFga || 0) > 0 ||
+            Number(b.fta || 0) > 0 ||
+            Number(b.reb || 0) > 0 ||
+            Number(b.ast || 0) > 0 ||
+            Number(b.stl || 0) > 0 ||
+            Number(b.blk || 0) > 0 ||
+            Number(b.tov || 0) > 0 ||
+            Number(b.pf || 0) > 0
+        ) && (
           <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#141821] p-4 sm:p-5">
             <h3 className="font-display text-base font-bold uppercase tracking-wide mb-3">
               Box Score

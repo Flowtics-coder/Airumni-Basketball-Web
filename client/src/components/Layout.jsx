@@ -4,6 +4,7 @@ import {
   BarChart3,
   ChevronLeft,
   ChevronRight,
+  Crown,
   Flame,
   GitCompare,
   Home,
@@ -55,6 +56,7 @@ export function Layout({ children }) {
     { to: '/roster', label: t('nav.roster'), icon: Users },
     { to: '/cards', label: t('nav.cards'), icon: Layers },
     { to: '/internal', label: t('nav.internal'), icon: Trophy },
+    { to: '/champions', label: t('nav.champions'), icon: Crown },
     { to: '/friendlies', label: t('nav.friendlies'), icon: Swords },
     { to: '/stats', label: t('nav.stats'), icon: BarChart3 },
     { to: '/compare', label: t('nav.compare'), icon: GitCompare },
@@ -68,7 +70,7 @@ export function Layout({ children }) {
       await login(email, password);
       setEmail('');
       setPassword('');
-      navigate('/admin');
+      navigate('/');
     } catch (err) {
       setAuthErr(err.message || 'Login failed');
     } finally {

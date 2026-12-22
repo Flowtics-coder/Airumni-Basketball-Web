@@ -3,6 +3,7 @@ import { Link, useParams } from 'react-router-dom';
 import {
   ArrowLeft,
   Award,
+  CheckCircle2,
   Play,
   Plus,
   RefreshCw,
@@ -12,6 +13,7 @@ import {
 import { apiFetch } from '../api/client.js';
 import { useLanguage } from '../context/LanguageContext.jsx';
 import { useAuth } from '../context/AuthContext.jsx';
+import { ChampionPodium } from '../components/ChampionPodium.jsx';
 
 export function TournamentDetailPage() {
   const { id } = useParams();
@@ -38,6 +40,7 @@ export function TournamentDetailPage() {
   const tournament = data?.tournament;
   const matches = data?.matches || [];
   const standings = data?.standings || [];
+  const podium = data?.podium || [];
 
   const roundsGrouped = useMemo(() => {
     const map = new Map();
@@ -62,6 +65,21 @@ export function TournamentDetailPage() {
       setErrorMsg(err.message);
     } finally {
       setGenerating(false);
+    }
+  };
+
+  const handleToggleTournamentStatus = async () => {
+    if (!tournament) return;
+    setErrorMsg('');
+    try {
+      const nextStatus = tournament.status === 'completed' ? 'ongoing' : 'completed';
+      await apiFetch(`/tournaments/${id}`, {
+        method: 'PUT',
+        body: JSON.stringify({ status: nextStatus }),
+      });
+      loadTournament();
+    } catch (err) {
+      setErrorMsg(err.message);
     }
   };
 
@@ -101,6 +119,20 @@ export function TournamentDetailPage() {
                 {isKotc ? t('internal.addSession') : t('internal.autoGenerate')}
               </button>
             )}
+            <button
+              type="button"
+              onClick={handleToggleTournamentStatus}
+              className={`min-h-11 px-4 rounded-xl font-bold text-xs inline-flex items-center gap-1.5 ${
+                tournament.status === 'completed'
+                  ? 'bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-200'
+                  : 'bg-emerald-500 hover:bg-emerald-400 text-slate-950'
+              }`}
+            >
+              <CheckCircle2 className="w-4 h-4" />
+              {tournament.status === 'completed'
+                ? t('internal.reopenTournament')
+                : t('internal.completeTournament')}
+            </button>
           </div>
         )}
       </div>
@@ -171,6 +203,11 @@ export function TournamentDetailPage() {
         )}
       </section>
 
+      {/* CHAMPION & PODIUM (2-step if 2 teams/players, 3-step if 3+ — shown once tournament completes) */}
+      {tournament.status === 'completed' && podium.length > 0 && (
+        <ChampionPodium podium={podium} tournament={tournament} />
+      )}
+
       {/* STANDINGS TABLE */}
       <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#141821] p-4 sm:p-5 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -225,7 +262,9 @@ export function TournamentDetailPage() {
               <thead className="bg-slate-100 dark:bg-[#0B0D12] text-slate-500 uppercase text-[11px] font-bold">
                 <tr>
                   <th className="sticky left-0 bg-slate-100 dark:bg-[#0B0D12] px-3 py-2.5"># & Team / Player</th>
-                  <th className="px-3 py-2.5 text-right">{t('internal.avgOvr')}</th>
+                  <th className="px-3 py-2.5 text-right">
+                    {is2v2Ind ? t('internal.ovrCol') : t('internal.avgOvr')}
+                  </th>
                   <th className="px-3 py-2.5 text-right">GP</th>
                   <th className="px-3 py-2.5 text-right">W</th>
                   <th className="px-3 py-2.5 text-right">L</th>

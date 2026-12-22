@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
-import { ArrowRight, Calendar, Plus, Trophy } from 'lucide-react';
+import { ArrowRight, Calendar, Crown, Plus, Trophy } from 'lucide-react';
 import { apiFetch } from '../api/client.js';
 import { useLanguage } from '../context/LanguageContext.jsx';
 import { useAuth } from '../context/AuthContext.jsx';
@@ -47,14 +47,24 @@ export function InternalPage() {
           </h1>
         </div>
 
-        <button
-          type="button"
-          onClick={handleCreateClick}
-          className="min-h-11 px-4 rounded-xl bg-gradient-to-r from-amber-500 to-orange-600 hover:from-amber-400 hover:to-orange-500 text-slate-950 font-bold text-sm inline-flex items-center justify-center gap-2 transition-all"
-        >
-          <Plus className="w-4 h-4" />
-          {t('internal.createTournament')} ({t(`modes.${activeFormat}`)})
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <Link
+            to="/champions"
+            className="min-h-11 px-3.5 rounded-xl border border-amber-500/40 bg-amber-500/10 hover:bg-amber-500/20 text-amber-600 dark:text-amber-400 font-bold text-xs sm:text-sm inline-flex items-center justify-center gap-1.5 transition-colors"
+          >
+            <Crown className="w-4 h-4" />
+            {t('internal.viewHallOfChampions')}
+          </Link>
+
+          <button
+            type="button"
+            onClick={handleCreateClick}
+            className="min-h-11 px-4 rounded-xl bg-gradient-to-r from-amber-500 to-orange-600 hover:from-amber-400 hover:to-orange-500 text-slate-950 font-bold text-sm inline-flex items-center justify-center gap-2 transition-all"
+          >
+            <Plus className="w-4 h-4" />
+            {t('internal.createTournament')} ({t(`modes.${activeFormat}`)})
+          </button>
+        </div>
       </div>
 
       {/* All 5 Internal Format Tabs Always Visible */}
@@ -141,6 +151,22 @@ export function InternalPage() {
                     {tr.description}
                   </p>
                 )}
+
+                {tr.status === 'completed' &&
+                  (tr.awards?.championName || tr.awards?.championPlayerIds?.length > 0) && (
+                    <div className="mt-3 px-3 py-2 rounded-xl border border-amber-500/35 bg-amber-500/10 flex items-center gap-2 text-xs">
+                      <Crown className="w-4 h-4 text-amber-500 shrink-0" />
+                      <span className="font-bold text-amber-600 dark:text-amber-400 shrink-0">
+                        {t('internal.champion')}:
+                      </span>
+                      <span className="font-extrabold text-slate-900 dark:text-white truncate">
+                        {tr.awards.championName ||
+                          tr.awards.championPlayerIds
+                            .map((p) => p.nickname || p.fullName)
+                            .join(' & ')}
+                      </span>
+                    </div>
+                  )}
               </div>
 
               <div className="pt-3 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">

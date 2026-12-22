@@ -8,8 +8,22 @@
  * 3. Round-Robin (circle algorithm) & Single-Elimination bracket generator.
  */
 
+function createBadRequestError(message) {
+  const err = new Error(message);
+  err.statusCode = 400;
+  return err;
+}
+
 export function initializeKotcSession(playerIds = [], variant = '1v2_cutthroat', customOnScoreAction = null) {
-  const cleanIds = playerIds.map((id) => String(id));
+  const cleanIds = [...new Set((playerIds || []).map((id) => String(id)).filter(Boolean))];
+  const minPlayers = variant === '1v1_queue' ? 2 : 3;
+  if (cleanIds.length < minPlayers) {
+    throw createBadRequestError(
+      variant === '1v1_queue'
+        ? 'KOTC 1v1 Queue requires at least 2 distinct players.'
+        : 'KOTC 1v2 Cutthroat requires at least 3 distinct players.'
+    );
+  }
   const onScoreAction =
     customOnScoreAction || (variant === '1v1_queue' ? 'stay_on_offense' : 'rotate_next');
 
@@ -292,9 +306,9 @@ export function applyKotcEvent(matchDoc, payload) {
  * 3. (A, D) vs (B, C)
  */
 export function generate2v2IndividualMatches(tournament, playersMap = new Map()) {
-  const ids = (tournament.rosterPlayerIds || []).map((id) => String(id));
+  const ids = [...new Set((tournament.rosterPlayerIds || []).map((id) => String(id)).filter(Boolean))];
   if (ids.length !== 4) {
-    throw new Error('2v2_individual auto-schedule requires exactly 4 players.');
+    throw createBadRequestError('2v2_individual auto-schedule requires exactly 4 distinct players.');
   }
   const [A, B, C, D] = ids;
   const labelOf = (p1, p2) => {
@@ -340,7 +354,7 @@ export function generate2v2IndividualMatches(tournament, playersMap = new Map())
 export function generateRoundRobinMatches(tournament) {
   const entries = [...(tournament.entries || [])];
   if (entries.length < 2) {
-    throw new Error('At least 2 entries are required to generate a Round Robin schedule.');
+    throw createBadRequestError('At least 2 entries are required to generate a Round Robin schedule.');
   }
 
   const list = [...entries];
@@ -398,7 +412,7 @@ export function generateRoundRobinMatches(tournament) {
 export function generateSingleElimMatches(tournament) {
   const entries = [...(tournament.entries || [])];
   if (entries.length < 2) {
-    throw new Error('At least 2 entries are required to generate a Single Elimination bracket.');
+    throw createBadRequestError('At least 2 entries are required to generate a Single Elimination bracket.');
   }
 
   let bracketSize = 2;
@@ -432,6 +446,7 @@ export function generateSingleElimMatches(tournament) {
         round: 1,
         roundLabel: getRoundName(1, totalRounds),
         matchOrder: order++,
+        bracketSlot: i,
         status: 'scheduled',
         scoringConfig: tournament.scoringConfig,
         timerConfig: tournament.timerConfig,
@@ -462,6 +477,7 @@ export function generateSingleElimMatches(tournament) {
         round: r,
         roundLabel: getRoundName(r, totalRounds),
         matchOrder: order++,
+        bracketSlot: m,
         status: 'scheduled',
         scoringConfig: tournament.scoringConfig,
         timerConfig: tournament.timerConfig,

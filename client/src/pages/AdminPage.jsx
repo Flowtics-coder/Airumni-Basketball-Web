@@ -52,6 +52,12 @@ const EMPTY_PLAYER_FORM = {
   ratingNote: '',
 };
 
+function getDefaultModeForFormat(fmt) {
+  if (fmt === 'kotc') return 'kotc_session';
+  if (fmt === '2v2_individual') return 'rotating_pairs';
+  return 'round_robin';
+}
+
 export function AdminPage() {
   const { t } = useLanguage();
   const { isAdmin, openLogin } = useAuth();
@@ -73,11 +79,12 @@ export function AdminPage() {
   const [stubMsg, setStubMsg] = useState('');
 
   // Tournament Creator State
+  const initialNewFmt = searchParams.get('newFormat') || '2v2';
   const [tForm, setTForm] = useState({
     name: '',
     description: '',
-    format: searchParams.get('newFormat') || '2v2',
-    mode: 'round_robin',
+    format: initialNewFmt,
+    mode: getDefaultModeForFormat(initialNewFmt),
     pointSystem: '1_2',
     targetScore: 11,
     winByTwo: false,
@@ -109,6 +116,7 @@ export function AdminPage() {
     isTimed: true,
     periods: 4,
     periodDurationMin: 10,
+    shotClockSec: '24',
     playerIds: [],
   });
 
@@ -130,6 +138,24 @@ export function AdminPage() {
   useEffect(() => {
     loadAll();
   }, [loadAll]);
+
+  // Sync format & canonical mode whenever ?newFormat=... query param changes
+  useEffect(() => {
+    const newFmt = searchParams.get('newFormat');
+    if (newFmt && ['1v1', '2v2', '3v3', 'kotc', '2v2_individual'].includes(newFmt)) {
+      setTForm((prev) =>
+        prev.format === newFmt && prev.mode === getDefaultModeForFormat(newFmt)
+          ? prev
+          : {
+              ...prev,
+              format: newFmt,
+              mode: getDefaultModeForFormat(newFmt),
+              entries: [],
+              selectedPlayerIds: [],
+            }
+      );
+    }
+  }, [searchParams]);
 
   // Auto-select player for editing if ?editPlayer=<id> is passed
   useEffect(() => {
@@ -277,10 +303,11 @@ export function AdminPage() {
     e.target.value = '';
   };
 
-  const handleDeletePlayer = async (id) => {
+  const handleDeletePlayer = async (player) => {
+    if (!window.confirm(t('admin.confirmDeletePlayer', { name: player.fullName }))) return;
     try {
-      await apiFetch(`/players/${id}`, { method: 'DELETE' });
-      if (playerForm._id === id) setPlayerForm(EMPTY_PLAYER_FORM);
+      await apiFetch(`/players/${player._id}`, { method: 'DELETE' });
+      if (playerForm._id === player._id) setPlayerForm(EMPTY_PLAYER_FORM);
       loadAll();
     } catch (err) {
       setFeedback(err.message);
@@ -338,6 +365,28 @@ export function AdminPage() {
   const handleCreateTournament = async (e) => {
     e.preventDefault();
     setFeedback('');
+
+    // Client-side validation before submitting so Admin gets clear feedback
+    if (tForm.format === '2v2_individual' && tForm.selectedPlayerIds.length !== 4) {
+      setFeedback(t('admin.err2v2Ind4'));
+      return;
+    }
+    if (tForm.format === 'kotc') {
+      const minKotc = tForm.kotcVariant === '1v1_queue' ? 2 : 3;
+      if (tForm.selectedPlayerIds.length < minKotc) {
+        setFeedback(t('admin.errKotcMin', { min: minKotc }));
+        return;
+      }
+    }
+    if (tForm.format === '1v1' && tForm.entries.length === 0 && tForm.selectedPlayerIds.length < 2) {
+      setFeedback(t('admin.err1v1Min'));
+      return;
+    }
+    if (['2v2', '3v3'].includes(tForm.format) && tForm.entries.length < 2) {
+      setFeedback(t('admin.errTeamsMin'));
+      return;
+    }
+
     try {
       let entries = tForm.entries;
       // For 1v1, if Admin picked selectedPlayerIds directly, auto-convert each player into a 1v1 entry
@@ -348,11 +397,18 @@ export function AdminPage() {
         });
       }
 
+      const canonicalMode =
+        tForm.format === 'kotc'
+          ? 'kotc_session'
+          : tForm.format === '2v2_individual'
+          ? 'rotating_pairs'
+          : tForm.mode;
+
       const payload = {
         name: tForm.name,
         description: tForm.description,
         format: tForm.format,
-        mode: tForm.mode,
+        mode: canonicalMode,
         status: 'ongoing',
         scoringConfig: {
           pointSystem: tForm.pointSystem,
@@ -411,7 +467,7 @@ export function AdminPage() {
             periods: Number(fForm.periods || 4),
             periodDurationSec: Number(fForm.periodDurationMin || 10) * 60,
             clockType: 'stop',
-            shotClockSec: 24,
+            shotClockSec: fForm.shotClockSec ? Number(fForm.shotClockSec) : null,
             useTargetWithTimer: false,
           },
           ourTeam: {
@@ -535,7 +591,7 @@ export function AdminPage() {
                       type="button"
                       onClick={(e) => {
                         e.stopPropagation();
-                        handleDeletePlayer(p._id);
+                        handleDeletePlayer(p);
                       }}
                       className="text-slate-400 hover:text-rose-500"
                     >
@@ -1307,9 +1363,21 @@ export function AdminPage() {
                   {tForm.entries.map((en, i) => (
                     <span
                       key={i}
-                      className="px-2.5 py-1 rounded-lg bg-amber-500/15 text-amber-500 text-xs font-bold"
+                      className="px-2.5 py-1 rounded-lg bg-amber-500/15 text-amber-500 text-xs font-bold inline-flex items-center gap-1.5"
                     >
                       {en.name}
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setTForm((prev) => ({
+                            ...prev,
+                            entries: prev.entries.filter((_, idx) => idx !== i),
+                          }))
+                        }
+                        className="text-rose-400 hover:text-rose-500 leading-none"
+                      >
+                        ×
+                      </button>
                     </span>
                   ))}
                 </div>
@@ -1347,6 +1415,9 @@ export function AdminPage() {
                   <button
                     type="button"
                     onClick={async () => {
+                      if (!window.confirm(t('admin.confirmDeleteTournament', { name: tr.name }))) {
+                        return;
+                      }
                       await apiFetch(`/tournaments/${tr._id}`, { method: 'DELETE' });
                       loadAll();
                     }}
@@ -1448,6 +1519,7 @@ export function AdminPage() {
                 <span>{t('brand.name')}:</span>
                 <input
                   type="number"
+                  min={0}
                   value={fForm.ourScore}
                   onChange={(e) => setFForm((p) => ({ ...p, ourScore: e.target.value }))}
                   className="w-16 min-h-9 px-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#141821]"
@@ -1455,11 +1527,71 @@ export function AdminPage() {
                 <span>vs</span>
                 <input
                   type="number"
+                  min={0}
                   value={fForm.oppScore}
                   onChange={(e) => setFForm((p) => ({ ...p, oppScore: e.target.value }))}
                   className="w-16 min-h-9 px-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#141821]"
                 />
               </div>
+            </div>
+
+            {/* Timed / Untimed Config for Friendly Match */}
+            <div className="p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 space-y-3">
+              <label className="inline-flex items-center gap-2 text-xs font-extrabold cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={fForm.isTimed}
+                  onChange={(e) => setFForm((p) => ({ ...p, isTimed: e.target.checked }))}
+                  className="accent-orange-500 w-4 h-4"
+                />
+                {t('common.timed')}
+              </label>
+
+              {fForm.isTimed && (
+                <div className="grid grid-cols-3 gap-2.5 text-xs">
+                  <div>
+                    <label className="block text-[10px] text-slate-500 mb-1">Periods</label>
+                    <CustomSelect
+                      value={fForm.periods}
+                      onChange={(val) => setFForm((p) => ({ ...p, periods: Number(val) }))}
+                      size="xs"
+                      accent="orange"
+                      options={[
+                        { value: 1, label: '1' },
+                        { value: 2, label: '2' },
+                        { value: 4, label: '4' },
+                      ]}
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] text-slate-500 mb-1">Min / Period</label>
+                    <input
+                      type="number"
+                      min={1}
+                      value={fForm.periodDurationMin}
+                      onChange={(e) =>
+                        setFForm((p) => ({ ...p, periodDurationMin: e.target.value }))
+                      }
+                      className="w-full h-9 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#0B0D12] text-xs"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] text-slate-500 mb-1">Shot Clock</label>
+                    <CustomSelect
+                      value={fForm.shotClockSec}
+                      onChange={(val) => setFForm((p) => ({ ...p, shotClockSec: val }))}
+                      size="xs"
+                      accent="orange"
+                      options={[
+                        { value: '', label: t('admin.shotClockOff') },
+                        { value: '12', label: '12s' },
+                        { value: '14', label: '14s' },
+                        { value: '24', label: '24s' },
+                      ]}
+                    />
+                  </div>
+                </div>
+              )}
             </div>
 
             <div className="space-y-2">
@@ -1527,6 +1659,13 @@ export function AdminPage() {
                   <button
                     type="button"
                     onClick={async () => {
+                      if (
+                        !window.confirm(
+                          t('admin.confirmDeleteFriendly', { name: fm.opponent?.name || '' })
+                        )
+                      ) {
+                        return;
+                      }
                       await apiFetch(`/friendlies/${fm._id}`, { method: 'DELETE' });
                       loadAll();
                     }}

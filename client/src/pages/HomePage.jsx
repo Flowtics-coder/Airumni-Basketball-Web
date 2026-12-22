@@ -61,9 +61,16 @@ function LeaderboardMiniCard({ title, rows = [], valueKey, suffix = '', emptyNot
                     <p className="text-xs font-bold text-slate-900 dark:text-white truncate">
                       {r.nickname || r.fullName}
                     </p>
-                    <p className="text-[10px] text-slate-500 dark:text-slate-400">
-                      #{r.jerseyNumber ?? '—'} • {r.primaryPosition}
-                    </p>
+                    {(r.jerseyNumber != null || r.primaryPosition) && (
+                      <p className="text-[10px] text-slate-500 dark:text-slate-400">
+                        {[
+                          r.jerseyNumber != null ? `#${r.jerseyNumber}` : null,
+                          r.primaryPosition || null,
+                        ]
+                          .filter(Boolean)
+                          .join(' • ')}
+                      </p>
+                    )}
                   </div>
                 </div>
                 <span className="font-display text-base font-bold text-amber-600 dark:text-amber-400 shrink-0">
@@ -235,7 +242,7 @@ export function HomePage() {
           </h2>
         </div>
 
-        <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2.5">
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
           {INTERNAL_MODES.map((mKey) => (
             <Link
               key={mKey}
@@ -271,7 +278,7 @@ export function HomePage() {
 
           <Link
             to="/stats"
-            className="min-h-16 rounded-2xl border border-amber-500/30 bg-amber-500/10 hover:bg-amber-500/20 p-3 flex flex-col justify-between transition-all col-span-2 sm:col-span-2 lg:col-span-1"
+            className="min-h-16 rounded-2xl border border-amber-500/30 bg-amber-500/10 hover:bg-amber-500/20 p-3 flex flex-col justify-between transition-all"
           >
             <div className="flex items-center justify-between">
               <span className="text-xs font-extrabold text-amber-700 dark:text-amber-300">
@@ -281,6 +288,21 @@ export function HomePage() {
             </div>
             <span className="text-[11px] text-amber-700/80 dark:text-amber-400/80 mt-2">
               NBA Splits & TS%
+            </span>
+          </Link>
+
+          <Link
+            to="/champions"
+            className="min-h-16 rounded-2xl border border-amber-400/45 bg-gradient-to-br from-amber-500/15 to-orange-500/10 hover:border-amber-400 p-3 flex flex-col justify-between transition-all group"
+          >
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-extrabold text-amber-700 dark:text-amber-300">
+                {t('champions.title')}
+              </span>
+              <Crown className="w-3.5 h-3.5 text-amber-500" />
+            </div>
+            <span className="text-[11px] text-amber-700/80 dark:text-amber-400/80 mt-2">
+              {t('champions.totalTitles', { count: data?.formatCounts?.champions ?? 0 })}
             </span>
           </Link>
         </div>

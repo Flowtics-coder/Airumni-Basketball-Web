@@ -22,6 +22,10 @@ import { Player } from '../models/Player.js';
 import { Match } from '../models/Match.js';
 import { FriendlyMatch } from '../models/FriendlyMatch.js';
 import { Tournament } from '../models/Tournament.js';
+import {
+  hasRecordedMatchBoxScore,
+  hasTrackedPlayerRow,
+} from '../models/schemas/boxScoreSchema.js';
 
 export const STAT_MODES = [
   'all',
@@ -351,12 +355,15 @@ function accumulateBoxRow(acc, row, context) {
   if (doubleDigitCats >= 3) acc.td3 += 1;
 
   // Hollinger Game Score (GmSc) & NBA Efficiency (EFF)
+  // Guard against phantom positive bonus when FGA/FTA aren't tracked (e.g., KOTC sessions)
   const effectiveDreb = row.dreb !== null && row.dreb !== undefined ? dreb : Math.max(0, reb - oreb);
+  const shotFgGmSc = hasShotBreakdown ? 0.4 * fgm - 0.7 * fga : 0;
+  const missedFg = hasShotBreakdown ? Math.max(0, fga - fgm) : 0;
+  const missedFt = hasFt ? Math.max(0, ftA - ftM) : 0;
   const gmSc =
     pts +
-    0.4 * fgm -
-    0.7 * fga -
-    0.4 * (ftA - ftM) +
+    shotFgGmSc -
+    0.4 * missedFt +
     0.7 * oreb +
     0.3 * effectiveDreb +
     stl +
@@ -364,7 +371,7 @@ function accumulateBoxRow(acc, row, context) {
     0.7 * blk -
     0.4 * pf -
     tov;
-  const eff = pts + reb + ast + stl + blk - (fga - fgm + (ftA - ftM) + tov);
+  const eff = pts + reb + ast + stl + blk - (missedFg + missedFt + tov);
 
   acc.gmScSum += gmSc;
   acc.gmScGames += 1;
@@ -889,10 +896,23 @@ export async function aggregateLeaderboardStats(options = {}) {
       const standings = m.kotcStandings || [];
       if (standings.length === 0) continue;
 
+      const hasKotcRecordedStats =
+        hasRecordedMatchBoxScore(m.boxScore) ||
+        standings.some(
+          (s) =>
+            Number(s.points || 0) > 0 ||
+            Number(s.rebounds || 0) > 0 ||
+            Number(s.turnoversOrOob || 0) > 0 ||
+            Number(s.insideFgm || 0) > 0 ||
+            Number(s.outsideFgm || 0) > 0
+        );
+      // Skip KOTC sessions where no individual stats were recorded (all 0s)
+      if (!hasKotcRecordedStats) continue;
+
       const maxPts = Math.max(...standings.map((s) => Number(s.points || 0)));
       const boxByPlayer = new Map(
         (m.boxScore || [])
-          .filter((b) => b.playerId)
+          .filter((b) => b.playerId && hasTrackedPlayerRow(b))
           .map((b) => [String(b.playerId), b])
       );
 
@@ -949,6 +969,9 @@ export async function aggregateLeaderboardStats(options = {}) {
     }
 
     // Standard Internal Modes: 1v1, 2v2, 3v3, 2v2_individual
+    // Skip matches without recorded individual player statistics (including GP!)
+    if (!hasRecordedMatchBoxScore(m.boxScore)) continue;
+
     const sideAIds = (m.sideA?.playerIds || []).map(String);
     const sideBIds = (m.sideB?.playerIds || []).map(String);
     const scoreA = Number(m.sideA?.score || 0);
@@ -956,11 +979,12 @@ export async function aggregateLeaderboardStats(options = {}) {
     const winner =
       m.winnerSide || (scoreA > scoreB ? 'A' : scoreB > scoreA ? 'B' : 'D');
 
-    const boxRowsA = (m.boxScore || []).filter(
-      (b) => b.playerId && (b.side === 'A' || sideAIds.includes(String(b.playerId)))
+    const trackedBoxRows = (m.boxScore || []).filter((b) => b.playerId && hasTrackedPlayerRow(b));
+    const boxRowsA = trackedBoxRows.filter(
+      (b) => b.side === 'A' || sideAIds.includes(String(b.playerId))
     );
-    const boxRowsB = (m.boxScore || []).filter(
-      (b) => b.playerId && (b.side === 'B' || sideBIds.includes(String(b.playerId)))
+    const boxRowsB = trackedBoxRows.filter(
+      (b) => b.side === 'B' || sideBIds.includes(String(b.playerId))
     );
 
     const totalGameSec = m.timerConfig?.isTimed
@@ -977,14 +1001,16 @@ export async function aggregateLeaderboardStats(options = {}) {
     );
 
     const boxByPlayer = new Map(
-      (m.boxScore || [])
-        .filter((b) => b.playerId)
-        .map((b) => [String(b.playerId), b])
+      trackedBoxRows.map((b) => [String(b.playerId), b])
     );
 
     const processSidePlayer = (pid, side) => {
       const acc = accMap.get(pid);
       if (!acc) return;
+
+      // Only count players whose individual stats were recorded for this match
+      const pBox = boxByPlayer.get(pid);
+      if (!pBox) return;
 
       acc.gp += 1;
       if (winner === side) acc.w += 1;
@@ -997,15 +1023,12 @@ export async function aggregateLeaderboardStats(options = {}) {
         acc.teamAssignedPA += side === 'A' ? scoreB : scoreA;
       }
 
-      const pBox = boxByPlayer.get(pid);
-      if (pBox) {
-        accumulateBoxRow(acc, pBox, {
-          pointSystem,
-          courtN,
-          teamTotals: side === 'A' ? totalsA : totalsB,
-          oppTotals: side === 'A' ? totalsB : totalsA,
-        });
-      }
+      accumulateBoxRow(acc, pBox, {
+        pointSystem,
+        courtN,
+        teamTotals: side === 'A' ? totalsA : totalsB,
+        oppTotals: side === 'A' ? totalsB : totalsA,
+      });
     };
 
     for (const pid of sideAIds) processSidePlayer(pid, 'A');
@@ -1016,6 +1039,9 @@ export async function aggregateLeaderboardStats(options = {}) {
   for (const fm of friendlyMatches) {
     const modeKey = `friendly_${fm.format}`;
     if (!matchFitsMode('friendly', fm.format, mode)) continue;
+
+    // Skip friendly matches without recorded individual player statistics (including GP!)
+    if (!hasRecordedMatchBoxScore(fm.boxScore)) continue;
 
     const pointSystem =
       fm.scoringConfig?.pointSystem || (fm.format === '5v5' ? '2_3' : '1_2');
@@ -1031,8 +1057,9 @@ export async function aggregateLeaderboardStats(options = {}) {
         courtN
       : null;
 
+    const trackedFriendlyRows = (fm.boxScore || []).filter((b) => hasTrackedPlayerRow(b));
     const derivedOurTotals = buildTeamTotalsFromBoxScores(
-      fm.boxScore || [],
+      trackedFriendlyRows,
       ourScore,
       totalGameSec
     );
@@ -1041,35 +1068,37 @@ export async function aggregateLeaderboardStats(options = {}) {
 
     const boxByRosterId = new Map();
     const boxByGuestId = new Map();
-    for (const b of fm.boxScore || []) {
+    for (const b of trackedFriendlyRows) {
       if (b.playerId) boxByRosterId.set(String(b.playerId), b);
       else if (b.guestTempId) boxByGuestId.set(String(b.guestTempId), b);
     }
 
-    const participantIds = new Set((fm.ourTeam?.playerIds || []).map(String));
-    for (const pid of boxByRosterId.keys()) participantIds.add(pid);
+    const participantIds = new Set(boxByRosterId.keys());
 
     for (const pid of participantIds) {
       const acc = accMap.get(pid);
       if (!acc) continue;
+      const pBox = boxByRosterId.get(pid);
+      if (!pBox) continue;
+
       acc.gp += 1;
       if (res === 'W') acc.w += 1;
       else if (res === 'L') acc.l += 1;
       else acc.d += 1;
 
-      const pBox = boxByRosterId.get(pid);
-      if (pBox) {
-        accumulateBoxRow(acc, pBox, {
-          pointSystem,
-          courtN,
-          teamTotals,
-          oppTotals,
-        });
-      }
+      accumulateBoxRow(acc, pBox, {
+        pointSystem,
+        courtN,
+        teamTotals,
+        oppTotals,
+      });
     }
 
     if (includeGuests && Array.isArray(fm.ourTeam?.guestPlayers)) {
       for (const guest of fm.ourTeam.guestPlayers) {
+        const gBox = boxByGuestId.get(String(guest.tempId));
+        if (!gBox) continue;
+
         const gKey = `guest:${guest.name.trim().toLowerCase()}`;
         if (!accMap.has(gKey)) {
           accMap.set(
@@ -1093,15 +1122,12 @@ export async function aggregateLeaderboardStats(options = {}) {
         else if (res === 'L') gAcc.l += 1;
         else gAcc.d += 1;
 
-        const gBox = boxByGuestId.get(String(guest.tempId));
-        if (gBox) {
-          accumulateBoxRow(gAcc, gBox, {
-            pointSystem,
-            courtN,
-            teamTotals,
-            oppTotals,
-          });
-        }
+        accumulateBoxRow(gAcc, gBox, {
+          pointSystem,
+          courtN,
+          teamTotals,
+          oppTotals,
+        });
       }
     }
   }
@@ -1422,6 +1448,7 @@ export function computeTournamentStandings(tournament, matches = [], playersMap 
     }
 
     for (const m of matches) {
+      if (m.status === 'scheduled') continue;
       const stList = m.kotcStandings || [];
       if (stList.length === 0) continue;
       const maxPts = Math.max(...stList.map((s) => Number(s.points || 0)));
@@ -1528,6 +1555,188 @@ export function computeTournamentStandings(tournament, matches = [], playersMap 
 }
 
 /**
+ * Computes Champion & Podium (2 steps if only 2 teams/players, up to 3 steps if 3+)
+ * for any tournament format (`1v1`, `2v2`, `3v3`, `kotc`, `2v2_individual`) and mode.
+ */
+export function computeTournamentPodium(tournament, matches = [], playersMap = new Map()) {
+  const completedMatches = (matches || []).filter((m) => m.status === 'completed');
+  if (completedMatches.length === 0) return [];
+
+  const standings = computeTournamentStandings(tournament, matches, playersMap);
+  const toIdList = (arr) => (arr || []).map((p) => String(p?._id || p)).filter(Boolean);
+
+  const formatRecord = (row) => {
+    if (!row) return '';
+    if (tournament.format === 'kotc') {
+      const ptsPart = `${row.points ?? 0} PTS`;
+      const winPart = row.wins > 0 ? ` • ${row.wins}W` : '';
+      return `${ptsPart}${winPart}`;
+    }
+    const diffStr = row.diff > 0 ? `+${row.diff}` : `${row.diff ?? 0}`;
+    return `${row.w ?? 0}W–${row.l ?? 0}L (${diffStr})`;
+  };
+
+  // Single Elimination: Rank 1 = Final winner, Rank 2 = Final runner-up, Rank 3 (only if >= 3 entries) = best Semifinal/prior-round loser
+  if (tournament.mode === 'single_elim' && !['kotc', '2v2_individual'].includes(tournament.format)) {
+    const totalEntries = (tournament.entries || []).length;
+    const maxSlots = Math.min(3, totalEntries);
+    if (maxSlots < 1) return [];
+
+    const maxRound = Math.max(...matches.map((m) => Number(m.round || 1)));
+    const finalMatch = completedMatches.find((m) => Number(m.round || 1) === maxRound);
+    if (!finalMatch) return [];
+
+    const sA = Number(finalMatch.sideA?.score || 0);
+    const sB = Number(finalMatch.sideB?.score || 0);
+    const champSide = sA >= sB ? finalMatch.sideA : finalMatch.sideB;
+    const runnerSide = sA >= sB ? finalMatch.sideB : finalMatch.sideA;
+
+    const findStandingRow = (entryId) =>
+      entryId ? standings.find((r) => String(r.id) === String(entryId)) : null;
+
+    const podium = [];
+    if (champSide?.name && champSide.name !== 'TBD') {
+      const st = findStandingRow(champSide.entryId);
+      podium.push({
+        rank: 1,
+        entryId: champSide.entryId || null,
+        name: champSide.name,
+        playerIds: toIdList(champSide.playerIds),
+        recordLabel: formatRecord(st),
+      });
+    }
+    if (maxSlots >= 2 && runnerSide?.name && runnerSide.name !== 'TBD') {
+      const st = findStandingRow(runnerSide.entryId);
+      podium.push({
+        rank: 2,
+        entryId: runnerSide.entryId || null,
+        name: runnerSide.name,
+        playerIds: toIdList(runnerSide.playerIds),
+        recordLabel: formatRecord(st),
+      });
+    }
+    if (maxSlots >= 3) {
+      const takenIds = new Set(podium.map((p) => (p.entryId ? String(p.entryId) : null)).filter(Boolean));
+      const semiMatches = completedMatches.filter((m) => Number(m.round || 1) === maxRound - 1);
+      const semiLoserIds = new Set();
+      for (const sm of semiMatches) {
+        const smA = Number(sm.sideA?.score || 0);
+        const smB = Number(sm.sideB?.score || 0);
+        const loser = smA >= smB ? sm.sideB : sm.sideA;
+        if (loser?.entryId && !takenIds.has(String(loser.entryId))) {
+          semiLoserIds.add(String(loser.entryId));
+        }
+      }
+
+      const thirdCandidate =
+        standings.find((r) => semiLoserIds.has(String(r.id))) ||
+        standings.find((r) => !takenIds.has(String(r.id)));
+
+      if (thirdCandidate) {
+        podium.push({
+          rank: 3,
+          entryId: thirdCandidate.id,
+          name: thirdCandidate.name,
+          playerIds: toIdList(thirdCandidate.playerIds),
+          recordLabel: formatRecord(thirdCandidate),
+        });
+      }
+    }
+    return podium;
+  }
+
+  // Standings-based formats: Round Robin (1v1/2v2/3v3), 2v2_individual, KOTC
+  const maxSlots = Math.min(3, standings.length);
+  if (maxSlots < 1) return [];
+
+  return standings.slice(0, maxSlots).map((row, idx) => {
+    const isIndividual = tournament.format === '2v2_individual' || tournament.format === 'kotc';
+    return {
+      rank: idx + 1,
+      entryId: isIndividual ? null : row.id,
+      name: isIndividual ? row.nickname || row.name : row.name,
+      playerIds: isIndividual ? [String(row.id)] : toIdList(row.playerIds),
+      recordLabel: formatRecord(row),
+    };
+  });
+}
+
+/**
+ * Synchronizes Tournament completion status & persisted Champion/Podium awards.
+ * - For non-KOTC formats: automatically completes & crowns Champion when ALL scheduled matches finish,
+ *   or reverts to `ongoing` if a match is reopened.
+ * - Also called directly when Admin manually marks a tournament `completed` or `ongoing`.
+ */
+export async function syncTournamentCompletionAndAwards(tournamentId, options = {}) {
+  if (!tournamentId) return null;
+  const { forceMode = null } = options; // 'complete' | 'reopen' | null (auto from matches)
+
+  const tournament = await Tournament.findById(tournamentId);
+  if (!tournament) return null;
+
+  const [matches, allPlayers] = await Promise.all([
+    Match.find({ tournamentId: tournament._id }).sort({ round: 1, matchOrder: 1 }).lean(),
+    Player.find({}).lean(),
+  ]);
+  const playersMap = new Map(allPlayers.map((p) => [String(p._id), p]));
+
+  const isKotc = tournament.format === 'kotc';
+  const allMatchesCompleted =
+    matches.length > 0 && matches.every((m) => m.status === 'completed');
+
+  let shouldComplete = tournament.status === 'completed';
+  if (forceMode === 'complete') {
+    shouldComplete = true;
+  } else if (forceMode === 'reopen') {
+    shouldComplete = false;
+  } else if (!isKotc) {
+    // Auto-complete as soon as all matches finish; revert to ongoing if a match is reopened
+    if (allMatchesCompleted) {
+      shouldComplete = true;
+    } else if (tournament.status === 'completed' && !allMatchesCompleted) {
+      shouldComplete = false;
+    }
+  }
+
+  if (shouldComplete) {
+    const podium = computeTournamentPodium(tournament.toObject(), matches, playersMap);
+    const champ = podium.find((p) => p.rank === 1) || null;
+
+    tournament.status = 'completed';
+    if (!tournament.endDate) {
+      tournament.endDate = new Date();
+    }
+    tournament.awards = {
+      ...(tournament.awards?.toObject ? tournament.awards.toObject() : tournament.awards || {}),
+      championEntryId: champ?.entryId || null,
+      championName: champ?.name || '',
+      championPlayerIds: champ?.playerIds || [],
+      podium,
+    };
+    await tournament.save();
+  } else {
+    const changed =
+      tournament.status === 'completed' ||
+      Boolean(tournament.awards?.championName) ||
+      (tournament.awards?.podium?.length || 0) > 0;
+    if (changed) {
+      tournament.status = 'ongoing';
+      tournament.endDate = null;
+      tournament.awards = {
+        ...(tournament.awards?.toObject ? tournament.awards.toObject() : tournament.awards || {}),
+        championEntryId: null,
+        championName: '',
+        championPlayerIds: [],
+        podium: [],
+      };
+      await tournament.save();
+    }
+  }
+
+  return tournament;
+}
+
+/**
  * Computes Home Dashboard Summary (featured tournament/friendly, mode counts, leaderboards, recent games).
  */
 export async function computeDashboardSummary() {
@@ -1539,6 +1748,7 @@ export async function computeDashboardSummary() {
     recentInternalMatches,
     recentFriendlies,
     tournamentFormatCounts,
+    championsCount,
     friendlyCount,
     allTimeTotals,
     twoVTwoAverages,
@@ -1558,6 +1768,7 @@ export async function computeDashboardSummary() {
       .limit(5)
       .lean(),
     Tournament.aggregate([{ $group: { _id: '$format', count: { $sum: 1 } } }]),
+    Tournament.countDocuments({ status: 'completed' }),
     FriendlyMatch.countDocuments(),
     aggregateLeaderboardStats({ mode: 'all', rateMode: 'totals' }),
     aggregateLeaderboardStats({ mode: '2v2', rateMode: 'averages' }),
@@ -1571,6 +1782,7 @@ export async function computeDashboardSummary() {
     kotc: 0,
     '2v2_individual': 0,
     friendlies: friendlyCount,
+    champions: championsCount,
   };
   for (const item of tournamentFormatCounts) {
     if (item._id in formatCounts) formatCounts[item._id] = item.count;

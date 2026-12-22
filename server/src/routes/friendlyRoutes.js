@@ -1,6 +1,6 @@
 import express from 'express';
 import { FriendlyMatch } from '../models/FriendlyMatch.js';
-import { normalizeBoxScoreEntry } from '../models/schemas/boxScoreSchema.js';
+import { sanitizeBoxScoreList } from '../models/schemas/boxScoreSchema.js';
 import { requireAdmin, requireAuth } from '../middleware/auth.js';
 import { validateBody } from '../middleware/errorHandler.js';
 import { timerActionSchema } from '../validators/schemas.js';
@@ -144,7 +144,7 @@ router.post('/', requireAuth, requireAdmin, async (req, res, next) => {
     }
 
     if (Array.isArray(payload.boxScore)) {
-      payload.boxScore = payload.boxScore.map((b) => normalizeBoxScoreEntry(b, pointSystem));
+      payload.boxScore = sanitizeBoxScoreList(payload.boxScore, pointSystem);
     }
 
     const created = await FriendlyMatch.create(payload);
@@ -189,7 +189,7 @@ router.put('/:id', requireAuth, requireAdmin, async (req, res, next) => {
     const pointSystem =
       doc.scoringConfig?.pointSystem || (doc.format === '5v5' ? '2_3' : '1_2');
     if (Array.isArray(req.body.boxScore)) {
-      doc.boxScore = req.body.boxScore.map((b) => normalizeBoxScoreEntry(b, pointSystem));
+      doc.boxScore = sanitizeBoxScoreList(req.body.boxScore, pointSystem);
     }
 
     if (doc.status === 'completed' && doc.timerState?.isRunning) {

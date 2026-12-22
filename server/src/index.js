@@ -1,4 +1,5 @@
 import 'dotenv/config';
+import dns from 'dns';
 import express from 'express';
 import cors from 'cors';
 import mongoose from 'mongoose';
@@ -63,9 +64,25 @@ app.use('/api/stats', statsRoutes);
 
 app.use(errorHandler);
 
+async function connectMongoWithSrvFallback(uri) {
+  try {
+    await mongoose.connect(uri);
+  } catch (err) {
+    const isSrvDnsErr =
+      uri.startsWith('mongodb+srv://') &&
+      /querySrv|ECONNREFUSED|ETIMEOUT|ENOTFOUND/i.test(err?.message || '');
+    if (!isSrvDnsErr) throw err;
+    console.warn(
+      '[Airumni Server] Local DNS SRV lookup failed; retrying with public DNS fallback (8.8.8.8, 1.1.1.1)...'
+    );
+    dns.setServers(['8.8.8.8', '1.1.1.1']);
+    await mongoose.connect(uri);
+  }
+}
+
 async function startServer() {
   try {
-    await mongoose.connect(MONGO_URI);
+    await connectMongoWithSrvFallback(MONGO_URI);
     console.log(
       `[Airumni Server] Connected to MongoDB (${mongoose.connection.host}/${mongoose.connection.name})`
     );

@@ -6,6 +6,17 @@ const entrySchema = new mongoose.Schema({
   playerIds: [{ type: mongoose.Schema.Types.ObjectId, ref: 'Player' }],
 });
 
+const podiumSlotSchema = new mongoose.Schema(
+  {
+    rank: { type: Number, enum: [1, 2, 3], required: true },
+    entryId: { type: mongoose.Schema.Types.ObjectId, default: null },
+    name: { type: String, required: true, trim: true },
+    playerIds: [{ type: mongoose.Schema.Types.ObjectId, ref: 'Player' }],
+    recordLabel: { type: String, default: '' },
+  },
+  { _id: false }
+);
+
 const kotcConfigSchema = new mongoose.Schema(
   {
     variant: {
@@ -70,7 +81,9 @@ const tournamentSchema = new mongoose.Schema(
     },
     awards: {
       championEntryId: { type: mongoose.Schema.Types.ObjectId, default: null },
+      championName: { type: String, default: '' },
       championPlayerIds: [{ type: mongoose.Schema.Types.ObjectId, ref: 'Player' }],
+      podium: { type: [podiumSlotSchema], default: [] },
       mvpPlayerId: { type: mongoose.Schema.Types.ObjectId, ref: 'Player', default: null },
       topScorerPlayerId: { type: mongoose.Schema.Types.ObjectId, ref: 'Player', default: null },
       notes: { type: String, default: '' },
