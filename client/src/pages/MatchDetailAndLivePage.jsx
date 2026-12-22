@@ -4,6 +4,7 @@ import {
   ArrowLeft,
   CheckCircle2,
   Clock,
+  Download,
   Pause,
   Play,
   RotateCcw,
@@ -17,6 +18,7 @@ import { useAuth } from '../context/AuthContext.jsx';
 import { useMatchTimer } from '../hooks/useMatchTimer.js';
 import { PointSystemSwitch } from '../components/PointSystemSwitch.jsx';
 import { ProgressiveBoxScoreEditor } from '../components/ProgressiveBoxScoreEditor.jsx';
+import { exportMatchRecapPng } from '../utils/shareCardGenerator.js';
 
 export function MatchDetailAndLivePage() {
   const { source, id } = useParams(); // source: 'internal' | 'friendly'
@@ -29,6 +31,7 @@ export function MatchDetailAndLivePage() {
   const [match, setMatch] = useState(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [exportingPng, setExportingPng] = useState(false);
   const [statusBanner, setStatusBanner] = useState('');
   const [scoreInputA, setScoreInputA] = useState('0');
   const [scoreInputB, setScoreInputB] = useState('0');
@@ -375,6 +378,24 @@ export function MatchDetailAndLivePage() {
         </Link>
 
         <div className="flex flex-wrap items-center gap-2">
+          {/* Share / Download Match Graphic PNG */}
+          <button
+            type="button"
+            disabled={exportingPng}
+            onClick={async () => {
+              setExportingPng(true);
+              try {
+                await exportMatchRecapPng(match, { isFriendly, t });
+              } finally {
+                setExportingPng(false);
+              }
+            }}
+            className="min-h-11 px-3.5 rounded-xl border border-amber-500/40 bg-amber-500/10 hover:bg-amber-500/20 text-amber-600 dark:text-amber-400 font-bold text-xs inline-flex items-center gap-1.5 disabled:opacity-50 transition-colors"
+          >
+            <Download className="w-4 h-4" />
+            <span>{exportingPng ? t('share.exporting') : t('share.downloadMatch')}</span>
+          </button>
+
           {/* 1-Tap Point System Switch (1-2 <-> 2-3) */}
           <PointSystemSwitch
             value={pointSystem}

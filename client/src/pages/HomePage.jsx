@@ -310,17 +310,26 @@ export function HomePage() {
 
       {/* TOP LEADERBOARDS (All-Time PTS, 2v2 PPG, TS%, +/-, OVR with clean TBE state) */}
       <section className="space-y-3">
-        <div className="flex items-center justify-between">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="font-display text-lg sm:text-xl font-bold uppercase tracking-wide">
             {t('home.leaderboardsTitle')}
           </h2>
-          <Link
-            to="/stats"
-            className="text-xs font-bold text-amber-600 dark:text-amber-400 hover:underline inline-flex items-center gap-1"
-          >
-            {t('nav.stats')}
-            <ArrowRight className="w-3.5 h-3.5" />
-          </Link>
+          <div className="flex items-center gap-3">
+            <Link
+              to="/records"
+              className="text-xs font-bold text-orange-500 hover:underline inline-flex items-center gap-1"
+            >
+              <Flame className="w-3.5 h-3.5" />
+              {t('stats.tabRecords')}
+            </Link>
+            <Link
+              to="/stats"
+              className="text-xs font-bold text-amber-600 dark:text-amber-400 hover:underline inline-flex items-center gap-1"
+            >
+              {t('nav.stats')}
+              <ArrowRight className="w-3.5 h-3.5" />
+            </Link>
+          </div>
         </div>
 
         {loading ? (

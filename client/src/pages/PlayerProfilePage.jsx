@@ -5,11 +5,15 @@ import {
   Award,
   ChevronDown,
   ChevronUp,
+  Download,
   Edit3,
+  Flame,
   GitCompare,
+  Snowflake,
   Sparkles,
   Swords,
   TrendingUp,
+  Trophy,
   Users,
 } from 'lucide-react';
 import {
@@ -31,6 +35,7 @@ import {
 } from '../utils/ovrEngine.js';
 import { RadarChart6Axis } from '../components/RadarChart6Axis.jsx';
 import { FormulaTooltip } from '../components/FormulaTooltip.jsx';
+import { exportPlayerCardPng } from '../utils/shareCardGenerator.js';
 
 const BADGE_TIER_STYLES = {
   bronze: 'bg-amber-800/20 text-amber-600 dark:text-amber-400 border-amber-700/40',
@@ -65,6 +70,7 @@ export function PlayerProfilePage() {
 
   const [payload, setPayload] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [exportingCard, setExportingCard] = useState(false);
   const [matrixView, setMatrixView] = useState('averages'); // 'averages' | 'totals'
   const [openGroups, setOpenGroups] = useState({
     insideScoring: true,
@@ -92,9 +98,27 @@ export function PlayerProfilePage() {
     return <div className="py-14 text-center text-sm text-rose-500">Player not found.</div>;
   }
 
-  const { player, careerMatrix = {}, duoChemistry = [], headToHead = [] } = payload;
+  const {
+    player,
+    careerMatrix = {},
+    duoChemistry = [],
+    headToHead = [],
+    recentForm = [],
+    currentStreak = { type: null, count: 0 },
+    longestWinStreak = 0,
+    careerHighs = {},
+  } = payload;
   const isEval = Boolean(player.isEvaluated && typeof player.ovr === 'number');
   const theme = getOvrTierTheme(player.ovr, isEval, player.memberTier);
+
+  const handleDownloadPlayerCard = async () => {
+    setExportingCard(true);
+    try {
+      await exportPlayerCardPng(player, t);
+    } finally {
+      setExportingCard(false);
+    }
+  };
 
   const toggleGroup = (gKey) => {
     setOpenGroups((prev) => ({ ...prev, [gKey]: !prev[gKey] }));
@@ -124,7 +148,16 @@ export function PlayerProfilePage() {
           {t('nav.roster')}
         </Link>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            disabled={exportingCard}
+            onClick={handleDownloadPlayerCard}
+            className="min-h-11 px-3.5 rounded-xl border border-amber-500/40 bg-amber-500/10 hover:bg-amber-500/20 text-amber-600 dark:text-amber-400 inline-flex items-center gap-1.5 text-xs font-bold disabled:opacity-50 transition-colors"
+          >
+            <Download className="w-4 h-4" />
+            {exportingCard ? t('share.exporting') : t('share.downloadCard')}
+          </button>
           <Link
             to={`/compare?playerA=${player._id}`}
             className="min-h-11 px-3.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#141821] hover:border-amber-500/50 inline-flex items-center gap-1.5 text-xs font-bold"
@@ -541,6 +574,113 @@ export function PlayerProfilePage() {
               </table>
             </div>
           </section>
+
+          {/* RECENT 5-GAME FORM, STREAKS & SINGLE-GAME CAREER HIGHS */}
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#141821] p-4 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="font-display text-base font-bold uppercase tracking-wide flex items-center gap-2">
+                  <Flame className="w-4 h-4 text-amber-500" />
+                  {t('profile.recentFormTitle')}
+                </h3>
+                {longestWinStreak > 0 && (
+                  <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400">
+                    {t('profile.bestWinStreak', { count: longestWinStreak })}
+                  </span>
+                )}
+              </div>
+
+              {recentForm.length === 0 ? (
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  {t('profile.noFormData')}
+                </p>
+              ) : (
+                <div className="space-y-3">
+                  <div className="flex items-center gap-2">
+                    {recentForm.map((f, idx) => (
+                      <Link
+                        key={`${f.matchId}-${idx}`}
+                        to={`/matches/${f.source}/${f.matchId}`}
+                        title={`${f.label || f.format} (${f.scoreLabel})`}
+                        className={`w-9 h-9 rounded-xl border text-xs font-extrabold inline-flex items-center justify-center hover:scale-105 transition-transform ${
+                          f.result === 'W'
+                            ? 'bg-emerald-500/20 text-emerald-600 dark:text-emerald-400 border-emerald-500/40'
+                            : f.result === 'L'
+                            ? 'bg-rose-500/20 text-rose-600 dark:text-rose-400 border-rose-500/40'
+                            : 'bg-slate-200 dark:bg-slate-800 text-slate-500 border-slate-300 dark:border-slate-700'
+                        }`}
+                      >
+                        {f.result}
+                      </Link>
+                    ))}
+                  </div>
+
+                  {currentStreak?.count > 0 && (
+                    <div className="flex items-center gap-2">
+                      {currentStreak.type === 'W' ? (
+                        <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-extrabold bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/35">
+                          <Flame className="w-3.5 h-3.5 text-amber-500" />
+                          {t('profile.currentWinStreak', { count: currentStreak.count })}
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-extrabold bg-rose-500/15 text-rose-500 border border-rose-500/35">
+                          <Snowflake className="w-3.5 h-3.5" />
+                          {t('profile.currentLossStreak', { count: currentStreak.count })}
+                        </span>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
+            </section>
+
+            <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#141821] p-4 space-y-3">
+              <h3 className="font-display text-base font-bold uppercase tracking-wide flex items-center gap-2">
+                <Trophy className="w-4 h-4 text-amber-500" />
+                {t('profile.careerHighsTitle')}
+              </h3>
+
+              {(() => {
+                const highItems = [
+                  { key: 'pts', label: 'PTS', val: careerHighs.pts },
+                  { key: 'reb', label: 'REB', val: careerHighs.reb },
+                  { key: 'ast', label: 'AST', val: careerHighs.ast },
+                  { key: 'outsideFgm', label: '3PM', val: careerHighs.outsideFgm },
+                  { key: 'stl', label: 'STL', val: careerHighs.stl },
+                  { key: 'blk', label: 'BLK', val: careerHighs.blk },
+                  { key: 'gmSc', label: 'GmSc', val: careerHighs.gmSc },
+                ].filter((x) => x.val !== null && x.val !== undefined);
+
+                if (highItems.length === 0) {
+                  return (
+                    <p className="text-xs text-slate-500 dark:text-slate-400">
+                      {t('profile.noCareerHighs')}
+                    </p>
+                  );
+                }
+
+                return (
+                  <div className="grid grid-cols-3 sm:grid-cols-4 gap-2">
+                    {highItems.map((item) => (
+                      <Link
+                        key={item.key}
+                        to={`/matches/${item.val.source}/${item.val.matchId}`}
+                        title={`${item.val.contextLabel || ''} (${item.val.scoreLabel || ''})`}
+                        className="p-2 rounded-xl border border-slate-200 dark:border-slate-800 hover:border-amber-500/50 bg-slate-50 dark:bg-[#0B0D12] text-center transition-colors"
+                      >
+                        <div className="text-[10px] font-bold uppercase text-slate-500">
+                          {item.label}
+                        </div>
+                        <div className="font-display text-xl font-bold text-amber-500 leading-tight mt-0.5">
+                          {item.val.value}
+                        </div>
+                      </Link>
+                    ))}
+                  </div>
+                );
+              })()}
+            </section>
+          </div>
 
           {/* DUO CHEMISTRY & HEAD-TO-HEAD */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">

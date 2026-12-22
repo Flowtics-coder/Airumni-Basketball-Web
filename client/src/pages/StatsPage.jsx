@@ -6,12 +6,14 @@ import {
   BarChart3,
   Crown,
   Filter,
+  Flame,
   Info,
   X,
 } from 'lucide-react';
 import { apiFetch } from '../api/client.js';
 import { useLanguage } from '../context/LanguageContext.jsx';
 import { FormulaTooltip } from '../components/FormulaTooltip.jsx';
+import { ClubRecordsPanel } from '../components/ClubRecordsPanel.jsx';
 
 const MODE_TABS = [
   'all',
@@ -34,11 +36,15 @@ function formatCell(val, suffix = '') {
   return `${val}${suffix}`;
 }
 
-export function StatsPage() {
+export function StatsPage({ defaultSection = 'leaderboard' }) {
   const { t } = useLanguage();
   const [searchParams, setSearchParams] = useSearchParams();
 
-  // Synchronized URL Query Params: ?view=totals|averages&rate=per_game|per_36|per_100_poss&mode=...&cat=...
+  const sectionParam = searchParams.get('tab');
+  const activeSection =
+    sectionParam === 'records' || sectionParam === 'leaderboard' ? sectionParam : defaultSection;
+
+  // Synchronized URL Query Params: ?tab=leaderboard|records&view=totals|averages&rate=...&mode=...&cat=...
   const view = searchParams.get('view') === 'totals' ? 'totals' : 'averages';
   const rate = searchParams.get('rate') || 'per_game';
   const mode = MODE_TABS.includes(searchParams.get('mode')) ? searchParams.get('mode') : 'all';
@@ -286,46 +292,83 @@ export function StatsPage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          {/* Primary Totals vs Averages */}
+          {/* Primary Section Switch: Leaderboard vs Club Records & Hot Streaks */}
           <div className="inline-flex rounded-xl p-1 border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#141821]">
             <button
               type="button"
-              onClick={() => updateParam({ view: 'totals', rate: null })}
-              className={`min-h-10 px-4 rounded-lg text-xs font-extrabold transition-colors ${
-                view === 'totals'
+              onClick={() => updateParam({ tab: 'leaderboard' })}
+              className={`min-h-10 px-3.5 rounded-lg text-xs font-extrabold inline-flex items-center gap-1.5 transition-colors ${
+                activeSection === 'leaderboard'
                   ? 'bg-amber-500 text-slate-950'
                   : 'text-slate-600 dark:text-slate-300'
               }`}
             >
-              {t('stats.totals')}
+              <BarChart3 className="w-3.5 h-3.5" />
+              {t('stats.tabLeaderboard')}
             </button>
             <button
               type="button"
-              onClick={() => updateParam({ view: 'averages' })}
-              className={`min-h-10 px-4 rounded-lg text-xs font-extrabold transition-colors ${
-                view === 'averages'
-                  ? 'bg-amber-500 text-slate-950'
+              onClick={() => updateParam({ tab: 'records' })}
+              className={`min-h-10 px-3.5 rounded-lg text-xs font-extrabold inline-flex items-center gap-1.5 transition-colors ${
+                activeSection === 'records'
+                  ? 'bg-gradient-to-r from-amber-500 to-orange-500 text-slate-950'
                   : 'text-slate-600 dark:text-slate-300'
               }`}
             >
-              {t('stats.averages')}
+              <Flame className="w-3.5 h-3.5" />
+              {t('stats.tabRecords')}
             </button>
           </div>
 
-          <button
-            type="button"
-            onClick={() => setShowFilters((p) => !p)}
-            className={`min-h-10 px-3.5 rounded-xl border text-xs font-bold inline-flex items-center gap-1.5 ${
-              showFilters
-                ? 'border-amber-500 bg-amber-500/15 text-amber-500'
-                : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-[#141821]'
-            }`}
-          >
-            <Filter className="w-3.5 h-3.5" />
-            {t('stats.filters')}
-          </button>
+          {activeSection === 'leaderboard' && (
+            <>
+              {/* Primary Totals vs Averages */}
+              <div className="inline-flex rounded-xl p-1 border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#141821]">
+                <button
+                  type="button"
+                  onClick={() => updateParam({ view: 'totals', rate: null })}
+                  className={`min-h-10 px-4 rounded-lg text-xs font-extrabold transition-colors ${
+                    view === 'totals'
+                      ? 'bg-amber-500 text-slate-950'
+                      : 'text-slate-600 dark:text-slate-300'
+                  }`}
+                >
+                  {t('stats.totals')}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => updateParam({ view: 'averages' })}
+                  className={`min-h-10 px-4 rounded-lg text-xs font-extrabold transition-colors ${
+                    view === 'averages'
+                      ? 'bg-amber-500 text-slate-950'
+                      : 'text-slate-600 dark:text-slate-300'
+                  }`}
+                >
+                  {t('stats.averages')}
+                </button>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setShowFilters((p) => !p)}
+                className={`min-h-10 px-3.5 rounded-xl border text-xs font-bold inline-flex items-center gap-1.5 ${
+                  showFilters
+                    ? 'border-amber-500 bg-amber-500/15 text-amber-500'
+                    : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-[#141821]'
+                }`}
+              >
+                <Filter className="w-3.5 h-3.5" />
+                {t('stats.filters')}
+              </button>
+            </>
+          )}
         </div>
       </div>
+
+      {activeSection === 'records' ? (
+        <ClubRecordsPanel />
+      ) : (
+        <>
 
       {/* Sub-rate Switcher under Averages (Per Game | Per 36 Min | Per 100 Poss) */}
       {view === 'averages' && (
@@ -748,6 +791,8 @@ export function StatsPage() {
             )}
           </div>
         </div>
+      )}
+        </>
       )}
     </div>
   );

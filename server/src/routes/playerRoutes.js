@@ -14,6 +14,7 @@ import {
   suggestRatingsFromStats,
 } from '../services/ovrEngine.js';
 import {
+  computeClubRecordsAndStreaks,
   computePlayerCareerMatrix,
   computePlayerChemistryAndH2H,
 } from '../services/statsService.js';
@@ -74,16 +75,28 @@ router.get('/:id', async (req, res, next) => {
       return res.status(404).json({ message: 'Player not found.' });
     }
 
-    const [careerMatrix, chemistryAndH2H] = await Promise.all([
+    const [careerMatrix, chemistryAndH2H, clubRecords] = await Promise.all([
       computePlayerCareerMatrix(player._id),
       computePlayerChemistryAndH2H(player._id),
+      computeClubRecordsAndStreaks(),
     ]);
+
+    const playerForm = clubRecords.playerFormById?.[String(player._id)] || {
+      recentForm: [],
+      currentStreak: { type: null, count: 0 },
+      longestWinStreak: 0,
+      careerHighs: {},
+    };
 
     return res.json({
       player: enrichPlayer(player),
       careerMatrix,
       duoChemistry: chemistryAndH2H.duoChemistry,
       headToHead: chemistryAndH2H.headToHead,
+      recentForm: playerForm.recentForm || [],
+      currentStreak: playerForm.currentStreak || { type: null, count: 0 },
+      longestWinStreak: playerForm.longestWinStreak || 0,
+      careerHighs: playerForm.careerHighs || {},
     });
   } catch (err) {
     return next(err);

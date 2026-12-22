@@ -1828,3 +1828,510 @@ export async function computeDashboardSummary() {
     recentFriendlies,
   };
 }
+
+/**
+ * Helper: Computes single-game Hollinger Game Score (GmSc) for a tracked boxScore row.
+ */
+function computeSingleGameGmSc(row) {
+  const pts = Number(row.pts || 0);
+  const hasInside = row.insideFga !== null && row.insideFga !== undefined;
+  const hasOutside = row.outsideFga !== null && row.outsideFga !== undefined;
+  const hasFt = row.fta !== null && row.fta !== undefined;
+  const hasShots = hasInside || hasOutside;
+
+  const fgm = Number(row.insideFgm || 0) + Number(row.outsideFgm || 0);
+  const fga = (hasInside ? Number(row.insideFga || 0) : 0) + (hasOutside ? Number(row.outsideFga || 0) : 0);
+  const ftm = Number(row.ftm || 0);
+  const fta = hasFt ? Number(row.fta || 0) : 0;
+
+  const oreb = Number(row.oreb || 0);
+  const reb = row.reb !== null && row.reb !== undefined ? Number(row.reb) : oreb + Number(row.dreb || 0);
+  const dreb = row.dreb !== null && row.dreb !== undefined ? Number(row.dreb) : Math.max(0, reb - oreb);
+  const ast = Number(row.ast || 0);
+  const stl = Number(row.stl || 0);
+  const blk = Number(row.blk || 0);
+  const pf = Number(row.pf || 0);
+  const tov = Number(row.tov || 0);
+
+  const shotTerm = hasShots ? 0.4 * fgm - 0.7 * fga : 0;
+  const missedFt = hasFt ? Math.max(0, fta - ftm) : 0;
+
+  return roundStat(
+    pts + shotTerm - 0.4 * missedFt + 0.7 * oreb + 0.3 * dreb + stl + 0.7 * ast + 0.7 * blk - 0.4 * pf - tov,
+    1
+  );
+}
+
+/**
+ * Helper: Formats compact player identity object for records & streak responses.
+ */
+function pickPlayerRef(p) {
+  if (!p) return null;
+  return {
+    playerId: String(p._id),
+    fullName: p.fullName,
+    nickname: p.nickname || '',
+    jerseyNumber: p.jerseyNumber ?? null,
+    primaryPosition: p.primaryPosition || null,
+    memberTier: p.memberTier || 'official',
+    avatarUrl: p.avatarUrl || '',
+    ovr: p.isEvaluated ? p.ovr : null,
+    isEvaluated: Boolean(p.isEvaluated),
+  };
+}
+
+/**
+ * Computes Club Records (single-game highs, team/streak milestones, title leaders)
+ * AND Hot Streaks / Last-5 Form for every Airumni player.
+ *
+ * Rules:
+ * - Single-game statline records strictly require `hasRecordedMatchBoxScore` & `hasTrackedPlayerRow`
+ *   so score-only / all-zero matches NEVER produce fake 0 records.
+ * - Match W/L Form & Win Streaks use all completed internal & friendly match outcomes.
+ */
+export async function computeClubRecordsAndStreaks() {
+  const [players, internalMatches, friendlyMatches, completedTournaments] = await Promise.all([
+    Player.find({}).lean(),
+    Match.find({ status: 'completed' })
+      .sort({ playedAt: 1, createdAt: 1 })
+      .populate('tournamentId', 'name format')
+      .lean(),
+    FriendlyMatch.find({ status: 'completed' }).sort({ playedAt: 1, createdAt: 1 }).lean(),
+    Tournament.find({ status: 'completed' })
+      .populate('awards.championPlayerIds', 'fullName nickname jerseyNumber primaryPosition avatarUrl ovr isEvaluated memberTier')
+      .lean(),
+  ]);
+
+  const playersMap = new Map(players.map((p) => [String(p._id), p]));
+
+  // Track chronological match outcomes per player for Form & Streaks
+  const outcomesByPlayer = new Map();
+  // Track career highs + DD2/TD3 per player
+  const careerHighsByPlayer = new Map();
+  const milestonesByPlayer = new Map();
+
+  for (const p of players) {
+    const pid = String(p._id);
+    outcomesByPlayer.set(pid, []);
+    careerHighsByPlayer.set(pid, {
+      pts: null,
+      reb: null,
+      ast: null,
+      outsideFgm: null,
+      stl: null,
+      blk: null,
+      gmSc: null,
+      plusMinus: null,
+      kotcMaxStreak: null,
+    });
+    milestonesByPlayer.set(pid, { dd2: 0, td3: 0, firstTd3: null });
+  }
+
+  // Single-Game Club Records
+  const records = {
+    mostPts: null,
+    mostReb: null,
+    mostAst: null,
+    most3pm: null,
+    mostStl: null,
+    mostBlk: null,
+    bestGmSc: null,
+    bestPlusMinus: null,
+    kotcMaxStreak: null,
+  };
+
+  const considerRecord = (key, value, meta, minThreshold = 1) => {
+    if (value === null || value === undefined || Number.isNaN(value) || value < minThreshold) return;
+    const cur = records[key];
+    if (!cur || value > cur.value) {
+      records[key] = { value, ...meta };
+    }
+  };
+
+  const considerCareerHigh = (pid, field, value, meta, minThreshold = 1) => {
+    const ch = careerHighsByPlayer.get(pid);
+    if (!ch || value === null || value === undefined || Number.isNaN(value) || value < minThreshold) {
+      return;
+    }
+    if (!ch[field] || value > ch[field].value) {
+      ch[field] = { value, ...meta };
+    }
+  };
+
+  // Merge all completed matches chronologically for accurate streaks
+  const timeline = [
+    ...internalMatches.map((m) => ({
+      source: 'internal',
+      playedAt: new Date(m.playedAt || m.createdAt || 0).getTime(),
+      createdAt: new Date(m.createdAt || 0).getTime(),
+      doc: m,
+    })),
+    ...friendlyMatches.map((fm) => ({
+      source: 'friendly',
+      playedAt: new Date(fm.playedAt || fm.createdAt || 0).getTime(),
+      createdAt: new Date(fm.createdAt || 0).getTime(),
+      doc: fm,
+    })),
+  ].sort((a, b) => a.playedAt - b.playedAt || a.createdAt - b.createdAt);
+
+  let biggestFriendlyWin = null;
+  let highestFriendlyTeamScore = null;
+
+  const inspectTrackedBoxRow = (pid, row, matchMeta) => {
+    const pObj = playersMap.get(pid);
+    if (!pObj) return;
+    const pRef = pickPlayerRef(pObj);
+
+    const pts = Number(row.pts || 0);
+    const reb =
+      row.reb !== null && row.reb !== undefined
+        ? Number(row.reb)
+        : Number(row.oreb || 0) + Number(row.dreb || 0);
+    const ast = Number(row.ast || 0);
+    const outsideFgm = Number(row.outsideFgm || 0);
+    const stl = Number(row.stl || 0);
+    const blk = Number(row.blk || 0);
+    const gmSc = computeSingleGameGmSc(row);
+    const pm = row.plusMinus !== null && row.plusMinus !== undefined ? Number(row.plusMinus) : null;
+
+    const fullMeta = { player: pRef, ...matchMeta };
+    considerRecord('mostPts', pts, fullMeta, 1);
+    considerRecord('mostReb', reb, fullMeta, 1);
+    considerRecord('mostAst', ast, fullMeta, 1);
+    considerRecord('most3pm', outsideFgm, fullMeta, 1);
+    considerRecord('mostStl', stl, fullMeta, 1);
+    considerRecord('mostBlk', blk, fullMeta, 1);
+    considerRecord('bestGmSc', gmSc, fullMeta, 0.1);
+    considerRecord('bestPlusMinus', pm, fullMeta, 1);
+
+    considerCareerHigh(pid, 'pts', pts, matchMeta, 1);
+    considerCareerHigh(pid, 'reb', reb, matchMeta, 1);
+    considerCareerHigh(pid, 'ast', ast, matchMeta, 1);
+    considerCareerHigh(pid, 'outsideFgm', outsideFgm, matchMeta, 1);
+    considerCareerHigh(pid, 'stl', stl, matchMeta, 1);
+    considerCareerHigh(pid, 'blk', blk, matchMeta, 1);
+    considerCareerHigh(pid, 'gmSc', gmSc, matchMeta, 0.1);
+    considerCareerHigh(pid, 'plusMinus', pm, matchMeta, 1);
+
+    const doubleDigitCats = [pts, reb, ast, stl, blk].filter((v) => v >= 10).length;
+    const ms = milestonesByPlayer.get(pid);
+    if (ms) {
+      if (doubleDigitCats >= 2) ms.dd2 += 1;
+      if (doubleDigitCats >= 3) {
+        ms.td3 += 1;
+        if (!ms.firstTd3) {
+          ms.firstTd3 = {
+            player: pRef,
+            line: `${pts} PTS / ${reb} REB / ${ast} AST`,
+            ...matchMeta,
+          };
+        }
+      }
+    }
+  };
+
+  for (const item of timeline) {
+    if (item.source === 'internal') {
+      const m = item.doc;
+      const matchMetaBase = {
+        matchId: String(m._id),
+        source: 'internal',
+        format: m.format,
+        playedAt: m.playedAt || m.createdAt,
+        contextLabel: m.tournamentId?.name || m.roundLabel || m.format,
+      };
+
+      if (m.format === 'kotc' || m.matchType === 'kotc_session') {
+        const stList = m.kotcStandings || [];
+        if (stList.length === 0) continue;
+        const maxPts = Math.max(...stList.map((s) => Number(s.points || 0)));
+        const hasKotcActivity =
+          hasRecordedMatchBoxScore(m.boxScore) ||
+          stList.some(
+            (s) =>
+              Number(s.points || 0) > 0 ||
+              Number(s.rebounds || 0) > 0 ||
+              Number(s.turnoversOrOob || 0) > 0
+          );
+
+        const boxByPlayer = new Map(
+          (m.boxScore || [])
+            .filter((b) => b.playerId && hasTrackedPlayerRow(b))
+            .map((b) => [String(b.playerId), b])
+        );
+
+        for (const st of stList) {
+          const pid = String(st.playerId);
+          const pObj = playersMap.get(pid);
+          if (!pObj) continue;
+
+          if (maxPts > 0) {
+            const res = Number(st.points || 0) === maxPts ? 'W' : 'L';
+            outcomesByPlayer.get(pid)?.push({
+              result: res,
+              format: 'kotc',
+              scoreLabel: `${st.points || 0} PTS`,
+              matchId: String(m._id),
+              source: 'internal',
+              label: m.tournamentId?.name || m.roundLabel || 'KOTC',
+              playedAt: m.playedAt || m.createdAt,
+            });
+          }
+
+          if (hasKotcActivity) {
+            const meta = { ...matchMetaBase, scoreLabel: `${st.points || 0} PTS` };
+            const streakVal = Number(st.maxStreak || 0);
+            considerRecord('kotcMaxStreak', streakVal, { player: pickPlayerRef(pObj), ...meta }, 2);
+            considerCareerHigh(pid, 'kotcMaxStreak', streakVal, meta, 1);
+
+            const explicitBox = boxByPlayer.get(pid);
+            if (explicitBox && hasRecordedMatchBoxScore(m.boxScore)) {
+              inspectTrackedBoxRow(pid, explicitBox, meta);
+            } else if (Number(st.points || 0) > 0 || Number(st.rebounds || 0) > 0) {
+              inspectTrackedBoxRow(
+                pid,
+                {
+                  pts: Number(st.points || 0),
+                  insideFgm: st.insideFgm ?? null,
+                  insideFga: null,
+                  outsideFgm: st.outsideFgm ?? null,
+                  outsideFga: null,
+                  reb: Number(st.rebounds || 0),
+                  tov: Number(st.turnoversOrOob || 0),
+                  ast: 0,
+                  stl: 0,
+                  blk: 0,
+                  pf: 0,
+                },
+                meta
+              );
+            }
+          }
+        }
+        continue;
+      }
+
+      // Standard Internal Matches (1v1, 2v2, 3v3, 2v2_individual)
+      const sA = Number(m.sideA?.score || 0);
+      const sB = Number(m.sideB?.score || 0);
+      const winner = m.winnerSide || (sA > sB ? 'A' : sB > sA ? 'B' : 'D');
+      const scoreLabel = `${sA}–${sB}`;
+      const label = `${m.sideA?.name || 'Side A'} vs ${m.sideB?.name || 'Side B'}`;
+
+      const recordOutcome = (pid, side) => {
+        const list = outcomesByPlayer.get(pid);
+        if (!list) return;
+        const result = winner === side ? 'W' : winner === 'D' ? 'D' : 'L';
+        list.push({
+          result,
+          format: m.format,
+          scoreLabel: side === 'A' ? `${sA}–${sB}` : `${sB}–${sA}`,
+          matchId: String(m._id),
+          source: 'internal',
+          label,
+          playedAt: m.playedAt || m.createdAt,
+        });
+      };
+
+      const seen = new Set();
+      for (const rawId of m.sideA?.playerIds || []) {
+        const pid = String(rawId);
+        if (!seen.has(pid)) {
+          seen.add(pid);
+          recordOutcome(pid, 'A');
+        }
+      }
+      for (const rawId of m.sideB?.playerIds || []) {
+        const pid = String(rawId);
+        if (!seen.has(pid)) {
+          seen.add(pid);
+          recordOutcome(pid, 'B');
+        }
+      }
+
+      if (hasRecordedMatchBoxScore(m.boxScore)) {
+        const matchMeta = { ...matchMetaBase, scoreLabel, contextLabel: label };
+        for (const row of m.boxScore || []) {
+          if (row.playerId && hasTrackedPlayerRow(row)) {
+            inspectTrackedBoxRow(String(row.playerId), row, matchMeta);
+          }
+        }
+      }
+    } else {
+      // Friendly Match
+      const fm = item.doc;
+      const our = Number(fm.ourTeam?.score || 0);
+      const opp = Number(fm.opponent?.score || 0);
+      const res = fm.result || (our > opp ? 'W' : our < opp ? 'L' : 'D');
+      const oppName = fm.opponent?.name || 'Opponent';
+      const scoreLabel = `${our}–${opp}`;
+      const matchMeta = {
+        matchId: String(fm._id),
+        source: 'friendly',
+        format: `friendly_${fm.format}`,
+        playedAt: fm.playedAt || fm.createdAt,
+        scoreLabel,
+        contextLabel: `Airumni vs ${oppName}`,
+      };
+
+      if (our > opp) {
+        const margin = our - opp;
+        if (!biggestFriendlyWin || margin > biggestFriendlyWin.margin) {
+          biggestFriendlyWin = {
+            margin,
+            ourScore: our,
+            oppScore: opp,
+            opponentName: oppName,
+            format: fm.format,
+            matchId: String(fm._id),
+            playedAt: fm.playedAt || fm.createdAt,
+          };
+        }
+      }
+      if (our > 0 && (!highestFriendlyTeamScore || our > highestFriendlyTeamScore.score)) {
+        highestFriendlyTeamScore = {
+          score: our,
+          oppScore: opp,
+          opponentName: oppName,
+          format: fm.format,
+          matchId: String(fm._id),
+          playedAt: fm.playedAt || fm.createdAt,
+        };
+      }
+
+      const participantIds = new Set((fm.ourTeam?.playerIds || []).map(String));
+      for (const row of fm.boxScore || []) {
+        if (row.playerId) participantIds.add(String(row.playerId));
+      }
+      for (const pid of participantIds) {
+        outcomesByPlayer.get(pid)?.push({
+          result: res,
+          format: `friendly_${fm.format}`,
+          scoreLabel,
+          matchId: String(fm._id),
+          source: 'friendly',
+          label: `vs ${oppName}`,
+          playedAt: fm.playedAt || fm.createdAt,
+        });
+      }
+
+      if (hasRecordedMatchBoxScore(fm.boxScore)) {
+        for (const row of fm.boxScore || []) {
+          if (row.playerId && hasTrackedPlayerRow(row)) {
+            inspectTrackedBoxRow(String(row.playerId), row, matchMeta);
+          }
+        }
+      }
+    }
+  }
+
+  // Compute Form (last 5), Current Streak, and Longest Win Streak per player
+  const playerForms = [];
+  let longestWinStreakRecord = null;
+  let mostDd2Record = null;
+  let firstTd3Record = null;
+
+  for (const p of players) {
+    const pid = String(p._id);
+    const list = outcomesByPlayer.get(pid) || [];
+    const recentForm = list.slice(-5);
+
+    // Current streak (count consecutive matching W or L from end)
+    let curType = null;
+    let curCount = 0;
+    for (let i = list.length - 1; i >= 0; i -= 1) {
+      const r = list[i].result;
+      if (r === 'D') break;
+      if (!curType) {
+        curType = r;
+        curCount = 1;
+      } else if (r === curType) {
+        curCount += 1;
+      } else {
+        break;
+      }
+    }
+
+    // All-time longest win streak
+    let maxW = 0;
+    let runW = 0;
+    for (const o of list) {
+      if (o.result === 'W') {
+        runW += 1;
+        if (runW > maxW) maxW = runW;
+      } else {
+        runW = 0;
+      }
+    }
+
+    const pRef = pickPlayerRef(p);
+    if (maxW >= 2 && (!longestWinStreakRecord || maxW > longestWinStreakRecord.value)) {
+      longestWinStreakRecord = { value: maxW, player: pRef };
+    }
+
+    const ms = milestonesByPlayer.get(pid);
+    if (ms && ms.dd2 > 0 && (!mostDd2Record || ms.dd2 > mostDd2Record.value)) {
+      mostDd2Record = { value: ms.dd2, player: pRef };
+    }
+    if (ms?.firstTd3) {
+      if (
+        !firstTd3Record ||
+        new Date(ms.firstTd3.playedAt).getTime() < new Date(firstTd3Record.playedAt).getTime()
+      ) {
+        firstTd3Record = ms.firstTd3;
+      }
+    }
+
+    const recentWins = recentForm.filter((x) => x.result === 'W').length;
+    playerForms.push({
+      ...pRef,
+      totalMatches: list.length,
+      recentForm,
+      recentWins,
+      currentStreak: { type: curType, count: curCount },
+      longestWinStreak: maxW,
+      careerHighs: careerHighsByPlayer.get(pid),
+    });
+  }
+
+  // Count Championship Titles per player
+  const titleCountMap = new Map();
+  for (const tr of completedTournaments) {
+    for (const p of tr.awards?.championPlayerIds || []) {
+      const pid = String(p._id || p);
+      titleCountMap.set(pid, (titleCountMap.get(pid) || 0) + 1);
+    }
+  }
+  let mostTitlesRecord = null;
+  for (const [pid, count] of titleCountMap.entries()) {
+    const pObj = playersMap.get(pid);
+    if (pObj && count > 0 && (!mostTitlesRecord || count > mostTitlesRecord.value)) {
+      mostTitlesRecord = { value: count, player: pickPlayerRef(pObj) };
+    }
+  }
+
+  // Hot Streaks leaderboard: prioritize active W streaks -> recent wins -> total matches
+  const hotStreaks = [...playerForms]
+    .filter((f) => f.totalMatches > 0)
+    .sort((a, b) => {
+      const aHot = a.currentStreak.type === 'W' ? a.currentStreak.count : -a.currentStreak.count;
+      const bHot = b.currentStreak.type === 'W' ? b.currentStreak.count : -b.currentStreak.count;
+      if (bHot !== aHot) return bHot - aHot;
+      if (b.recentWins !== a.recentWins) return b.recentWins - a.recentWins;
+      return b.totalMatches - a.totalMatches;
+    });
+
+  return {
+    singleGameRecords: records,
+    clubMilestones: {
+      longestWinStreak: longestWinStreakRecord,
+      biggestFriendlyWin,
+      highestFriendlyTeamScore,
+      mostTitles: mostTitlesRecord,
+      mostDoubleDoubles: mostDd2Record,
+      firstTripleDouble: firstTd3Record,
+    },
+    hotStreaks,
+    playerFormById: Object.fromEntries(playerForms.map((f) => [f.playerId, f])),
+  };
+}

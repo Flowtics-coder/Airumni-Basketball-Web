@@ -32,6 +32,7 @@ export default function App() {
                 <Route path="/players/:id" element={<PlayerProfilePage />} />
                 <Route path="/compare" element={<ComparePage />} />
                 <Route path="/stats" element={<StatsPage />} />
+                <Route path="/records" element={<StatsPage defaultSection="records" />} />
                 <Route path="/internal" element={<InternalPage />} />
                 <Route path="/internal/:id" element={<TournamentDetailPage />} />
                 <Route path="/champions" element={<ChampionsPage />} />

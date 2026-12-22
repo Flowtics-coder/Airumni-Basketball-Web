@@ -1,12 +1,13 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Award, ExternalLink, Flame, RotateCw } from 'lucide-react';
+import { Award, Download, ExternalLink, Flame, RotateCw } from 'lucide-react';
 import {
   ATTRIBUTE_GROUPS,
   getAttributeColorClasses,
   getOvrTier,
 } from '../utils/ovrEngine.js';
 import { useLanguage } from '../context/LanguageContext.jsx';
+import { exportPlayerCardPng } from '../utils/shareCardGenerator.js';
 
 function getSmartInitials(fullName, nickname) {
   const source = (nickname || fullName || 'A').trim();
@@ -116,7 +117,19 @@ const BADGE_PILL_MAP = {
 
 export function MyTeamCard2K({ player, flipped = false, onToggleFlip }) {
   const { t } = useLanguage();
+  const [exporting, setExporting] = useState(false);
   const isEval = Boolean(player.isEvaluated && typeof player.ovr === 'number');
+
+  const handleDownloadPng = async (e) => {
+    e.stopPropagation();
+    if (exporting) return;
+    setExporting(true);
+    try {
+      await exportPlayerCardPng(player, t);
+    } finally {
+      setExporting(false);
+    }
+  };
   const isCore = player.memberTier === 'core';
   const isRetired = player.memberTier === 'retired';
   const shell = get2KCardShell(player.ovr, isEval, player.memberTier);
@@ -277,7 +290,19 @@ export function MyTeamCard2K({ player, flipped = false, onToggleFlip }) {
               </div>
 
               <div className="flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-slate-400 px-1">
-                <span>AIRUMNI</span>
+                <div className="flex items-center gap-2">
+                  <span>AIRUMNI</span>
+                  <button
+                    type="button"
+                    disabled={exporting}
+                    onClick={handleDownloadPng}
+                    title={t('share.downloadCard')}
+                    className="px-2 py-1 rounded-lg bg-white/10 hover:bg-amber-500 hover:text-slate-950 text-slate-200 inline-flex items-center gap-1 transition-colors disabled:opacity-50"
+                  >
+                    <Download className="w-3 h-3" />
+                    <span>PNG</span>
+                  </button>
+                </div>
                 <span className="inline-flex items-center gap-1 text-amber-400">
                   <RotateCw className="w-3 h-3" />
                   {t('cards.flipToBack')}

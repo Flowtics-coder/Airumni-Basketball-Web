@@ -1,7 +1,8 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ArrowRight, Crown, Medal, Trophy } from 'lucide-react';
+import { ArrowRight, Crown, Download, Medal, Trophy } from 'lucide-react';
 import { useLanguage } from '../context/LanguageContext.jsx';
+import { exportPodiumGraphicPng } from '../utils/shareCardGenerator.js';
 
 function getInitials(name = 'A') {
   const parts = String(name).trim().split(/\s+/).filter(Boolean);
@@ -88,8 +89,18 @@ const RANK_THEME = {
 
 export function ChampionPodium({ podium = [], tournament = null }) {
   const { t } = useLanguage();
+  const [exporting, setExporting] = useState(false);
 
   if (!Array.isArray(podium) || podium.length === 0) return null;
+
+  const handleDownloadPodium = async () => {
+    setExporting(true);
+    try {
+      await exportPodiumGraphicPng({ tournament, podium, t });
+    } finally {
+      setExporting(false);
+    }
+  };
 
   const first = podium.find((s) => s.rank === 1) || podium[0];
   const second = podium.find((s) => s.rank === 2) || null;
@@ -135,14 +146,25 @@ export function ChampionPodium({ podium = [], tournament = null }) {
           </div>
         </div>
 
-        <Link
-          to="/champions"
-          className="min-h-10 px-3.5 rounded-xl border border-amber-500/40 bg-amber-500/10 hover:bg-amber-500/20 text-amber-700 dark:text-amber-300 text-xs font-extrabold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
-        >
-          <Crown className="w-3.5 h-3.5" />
-          {t('podium.viewAllChampions')}
-          <ArrowRight className="w-3.5 h-3.5" />
-        </Link>
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <button
+            type="button"
+            disabled={exporting}
+            onClick={handleDownloadPodium}
+            className="min-h-10 px-3.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-extrabold inline-flex items-center justify-center gap-1.5 whitespace-nowrap disabled:opacity-50 transition-colors"
+          >
+            <Download className="w-3.5 h-3.5" />
+            {exporting ? t('share.exporting') : t('share.downloadPodium')}
+          </button>
+          <Link
+            to="/champions"
+            className="min-h-10 px-3.5 rounded-xl border border-amber-500/40 bg-amber-500/10 hover:bg-amber-500/20 text-amber-700 dark:text-amber-300 text-xs font-extrabold inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors"
+          >
+            <Crown className="w-3.5 h-3.5" />
+            {t('podium.viewAllChampions')}
+            <ArrowRight className="w-3.5 h-3.5" />
+          </Link>
+        </div>
       </div>
 
       {/* Dynamic 2-Step or 3-Step Championship Podium */}

@@ -3,6 +3,7 @@ import { Player } from '../models/Player.js';
 import { calculateRadarAxes, getOvrTier } from '../services/ovrEngine.js';
 import {
   aggregateLeaderboardStats,
+  computeClubRecordsAndStreaks,
   computeDashboardSummary,
   computeDirectH2H,
   computePlayerCareerMatrix,
@@ -15,6 +16,20 @@ router.get('/dashboard', async (_req, res, next) => {
   try {
     const summary = await computeDashboardSummary();
     return res.json(summary);
+  } catch (err) {
+    return next(err);
+  }
+});
+
+// GET /api/stats/records — Club Records (Single-Game Highs, Milestones) & Squad Hot Streaks
+router.get('/records', async (_req, res, next) => {
+  try {
+    const data = await computeClubRecordsAndStreaks();
+    return res.json({
+      singleGameRecords: data.singleGameRecords,
+      clubMilestones: data.clubMilestones,
+      hotStreaks: data.hotStreaks,
+    });
   } catch (err) {
     return next(err);
   }

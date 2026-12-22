@@ -1,8 +1,9 @@
 import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ArrowRight, Calendar, Crown, Medal, Trophy } from 'lucide-react';
+import { ArrowRight, Calendar, Crown, Download, Medal, Trophy } from 'lucide-react';
 import { apiFetch } from '../api/client.js';
 import { useLanguage } from '../context/LanguageContext.jsx';
+import { exportPodiumGraphicPng } from '../utils/shareCardGenerator.js';
 
 const FORMAT_CATEGORIES = ['1v1', '2v2', '3v3', 'kotc', '2v2_individual'];
 
@@ -15,9 +16,23 @@ function getInitials(name = 'A') {
 }
 
 function ChampionPlaqueCard({ item, t }) {
+  const [exporting, setExporting] = useState(false);
   const players = item.championPlayers || [];
   const podium = item.podium || [];
   const crownedDate = item.endDate || item.startDate;
+
+  const handleDownload = async () => {
+    setExporting(true);
+    try {
+      await exportPodiumGraphicPng({
+        tournament: { name: item.name, format: item.format, endDate: crownedDate },
+        podium,
+        t,
+      });
+    } finally {
+      setExporting(false);
+    }
+  };
 
   return (
     <div className="group relative overflow-hidden rounded-2xl border-2 border-amber-500/35 bg-white dark:bg-[#141821] hover:border-amber-400 transition-all shadow-sm hover:shadow-lg hover:shadow-amber-500/10 flex flex-col justify-between">
@@ -129,8 +144,18 @@ function ChampionPlaqueCard({ item, t }) {
         )}
       </div>
 
-      {/* Footer Link to Full Tournament History & Podium */}
-      <div className="px-4 sm:px-5 py-3 border-t border-slate-100 dark:border-slate-800 flex items-center justify-end">
+      {/* Footer Link + Share Podium PNG */}
+      <div className="px-4 sm:px-5 py-3 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between gap-2">
+        <button
+          type="button"
+          disabled={exporting || podium.length === 0}
+          onClick={handleDownload}
+          className="text-xs font-bold text-slate-500 hover:text-amber-500 inline-flex items-center gap-1 disabled:opacity-40 transition-colors"
+        >
+          <Download className="w-3.5 h-3.5" />
+          {exporting ? t('share.exporting') : 'PNG'}
+        </button>
+
         <Link
           to={`/internal/${item._id}`}
           className="text-xs font-bold text-amber-600 dark:text-amber-400 hover:underline inline-flex items-center gap-1"

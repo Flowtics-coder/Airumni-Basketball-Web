@@ -16,8 +16,8 @@
   - Toàn bộ dropdown dùng component `CustomSelect` tùy chỉnh (có tìm kiếm nhanh cho Archetype và Badge).
 - **Đội hình, Thẻ cầu thủ & Đánh giá OVR:**
   - **Đội hình (`/roster`):** Chia 3 nhóm rõ ràng — **Official** (4 cầu thủ Core ghim đầu kèm nhãn `CORE` + 2 Official), **Unofficial**, và **Retired** (tông xám trung tính).
-  - **Thẻ cầu thủ lật 3D (`/cards`):** Chạm vào bất kỳ vị trí nào trên mặt trước hoặc mặt sau để lật 3D xem trọn bộ 37 chỉ số và huy hiệu.
-  - **Hồ sơ cầu thủ (`/players/:id`):** Biểu đồ Radar 6 trục, 7 nhóm chỉ số dạng Accordion, Huy hiệu, lịch sử biến động OVR, ma trận thống kê sự nghiệp theo 11 chế độ, độ ăn ý đồng đội và đối đầu trực tiếp (H2H).
+  - **Thẻ cầu thủ lật 3D (`/cards`) & Xuất ảnh PNG:** Chạm vào bất kỳ vị trí nào trên mặt trước hoặc mặt sau để lật 3D xem trọn bộ 37 chỉ số và huy hiệu; hỗ trợ **tải ảnh thẻ PNG độ nét cao** (cho Thẻ cầu thủ, Kết quả trận đấu, Bục Vinh Quang nhà vô địch và Bảng Kỷ Lục đội) để chia sẻ trực tiếp lên nhóm chat Messenger/Zalo/Story.
+  - **Hồ sơ cầu thủ (`/players/:id`):** Biểu đồ Radar 6 trục, 7 nhóm chỉ số dạng Accordion, Huy hiệu, lịch sử biến động OVR, **chuỗi phong độ 5 trận gần nhất + kỷ lục cá nhân 1 trận**, ma trận thống kê sự nghiệp theo 11 chế độ, độ ăn ý đồng đội và đối đầu trực tiếp (H2H).
   - **So sánh (`/compare`):** Chồng 2 biểu đồ Radar, đối chiếu đối xứng 37 chỉ số và thống kê thực chiến (tự chọn 2 cầu thủ, không chọn sẵn mặc định).
 - **Giải đấu nội bộ (`/internal`), Bục Vinh Quang & Bảng Vàng Vô Địch (`/champions`):**
   - Đủ **5 chế độ nội bộ**: `1v1`, `2v2`, `3v3`, `KOTC` (`1v2_cutthroat` mặc định `rotate_next`, `1v1_queue` mặc định `stay_on_offense`, Rebound lên công ngay, Hoàn tác nhiều bước), và `2v2 Cá nhân` (tự sinh 3 trận đảo cặp 4 người, xếp hạng `Win% → PF − PA → PF`, tách riêng điểm đội gán khỏi điểm cá nhân).
@@ -30,7 +30,8 @@
   - Nút gạt 1 chạm chuyển hệ điểm `1–2` ↔ `2–3`, đồng hồ tính giờ theo timestamp (`Date.now() - startedAt`) chống trôi giờ trên điện thoại.
   - Chấm điểm mượt mà không hiện popup làm nhảy giao diện khi bấm `+điểm` / `-điểm`, đồng thời cho phép **chạm trực tiếp vào số điểm để gõ nhanh tỉ số cuối** rồi bấm **Kết thúc trận**.
   - Box Score phân tầng chuẩn NBA (`Traditional` → `Shooting Splits` → `Hustle & Misc`).
-- **Trung tâm Thống kê (`/stats`):**
+- **Trung tâm Thống kê (`/stats`) & Kỷ lục đội (`/records`):**
+  - Chuyển đổi `Bảng thống kê` ↔ **`Kỷ lục & Phong độ`** (tự động cập nhật kỷ lục 1 trận cao nhất `PTS`, `REB`, `AST`, `3PM`, `STL`, `BLK`, `GmSc`, `+/-`, `KOTC Streak`, cột mốc chuỗi thắng dài nhất / thắng giao hữu đậm nhất / nhiều cúp nhất, và bảng **Chuỗi phong độ nóng** `W–L` 5 trận gần nhất toàn đội).
   - Chuyển đổi `Tổng chỉ số` / `Trung bình` (`Mỗi trận`, `Mỗi 36 phút`, `Mỗi 100 lượt bóng`), đồng bộ URL query params.
   - Chia 11 chế độ (`mode=all` cho Toàn sự nghiệp, `all_internal`, `all_friendlies`, 5 mode nội bộ, `friendly_5v5`, `friendly_4v4`, `friendly_3v3`).
   - **Quy tắc lọc trận không đếm chỉ số cá nhân:** Các trận kết thúc chỉ nhập tỉ số (hoặc statline cá nhân toàn `0`) vẫn được tính vào **Bảng xếp hạng giải đấu** và **thành tích đội Giao hữu**, nhưng **không tính vào thống kê cầu thủ (kể cả `GP`)** để không làm sai lệch chỉ số trung bình.
@@ -50,16 +51,16 @@ airumni/
 ├── client/                 # React + Vite + Tailwind CSS + Recharts + Lucide + i18n (VI/EN)
 │   ├── src/
 │   │   ├── api/            # Fetch wrapper gắn JWT Bearer token
-│   │   ├── components/     # Layout (sidebar thu gọn), CustomSelect, ChampionPodium, PlayerCard2K,
-│   │   │                   # MyTeamCard2K, RadarChart6Axis, PointSystemSwitch,
+│   │   ├── components/     # Layout (sidebar thu gọn), CustomSelect, ChampionPodium, ClubRecordsPanel,
+│   │   │                   # PlayerCard2K, MyTeamCard2K, RadarChart6Axis, PointSystemSwitch,
 │   │   │                   # ProgressiveBoxScoreEditor, FormulaTooltip
 │   │   ├── context/        # ThemeContext (Dark/Light), LanguageContext (VI/EN), AuthContext
 │   │   ├── hooks/          # useMatchTimer.js (đồng hồ dựa trên timestamp)
 │   │   ├── i18n/           # Từ điển song ngữ vi.js & en.js
-│   │   ├── pages/          # Home, Roster, PlayerCards, PlayerProfile, Compare, Stats,
+│   │   ├── pages/          # Home, Roster, PlayerCards, PlayerProfile, Compare, Stats (+ /records),
 │   │   │                   # Internal, TournamentDetail, Champions, Friendlies,
 │   │   │                   # MatchDetailAndLive, Admin
-│   │   └── utils/          # ovrEngine.js (dùng chung công thức OVR), nba2kCatalog.js (Archetypes & Badges)
+│   │   └── utils/          # ovrEngine.js, nba2kCatalog.js, shareCardGenerator.js (Canvas 2D PNG)
 │   ├── vercel.json         # SPA rewrites chống lỗi 404 khi F5 trên Vercel
 │   └── .env.example
 ├── server/                 # Node.js + Express + Mongoose + JWT + bcryptjs + Zod
