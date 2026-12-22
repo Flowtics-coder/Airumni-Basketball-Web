@@ -1,5 +1,7 @@
 # Airumni
 
+🔗 **Live Website:** https://airumni-basketball-web.vercel.app/
+
 Ứng dụng web full-stack cho đội bóng rổ **Airumni**, tích hợp bộ **37 chỉ số đánh giá & tính OVR theo vị trí**, thẻ cầu thủ **lật 3D**, giải đấu nội bộ (**1v1, 2v2, 3v3, KOTC, 2v2 Cá nhân**) với **nhà vô địch, Bục Vinh Quang (2 bậc / 3 bậc) và Bảng Vàng Vô Địch (`/champions`)**, giao hữu đội ngoài (**5v5, 4v4, 3v3**), bảng điều khiển trận trực tiếp và trung tâm phân tích thống kê nâng cao (**TS%, eFG%, GmSc, USG%, PIE, +/-**).
 
 ---
@@ -145,20 +147,3 @@ Truy cập `http://localhost:5173` và bấm nút **Quản trị** ở góc ph�
 - **Avatar Upload:** Ảnh tải từ máy ở `/admin` được cắt vuông/nén JPEG `400×400` phía trình duyệt và lưu dạng base64 Data URL trực tiếp trong MongoDB (`express.json({ limit: '5mb' })`).
 - **Xác thực & Biến môi trường:** Tất cả các route ghi/sửa/xóa dữ liệu (trừ `POST /api/auth/login` và stub `POST /api/auth/claim-profile`) đều yêu cầu JWT hợp lệ của Admin (trả `401` nếu thiếu hoặc sai token). File `.gitignore` đã chặn toàn bộ `.env`, `.env.*`, `node_modules/` và `dist/` — tuyệt đối không commit `server/.env` hoặc chia sẻ chuỗi `MONGO_URI` / `JWT_SECRET`.
 
----
-
-## 6. Deploy lên Production (Render + Vercel)
-
-1. **Database:** Dùng **MongoDB Atlas** (`MONGO_URI`).
-2. **Backend (`/server` — Render):**
-   - Root Directory: `server`
-   - Build Command: `npm install`
-   - Start Command: `npm start`
-   - Biến môi trường: `PORT` (Render tự cấp), `MONGO_URI`, `JWT_SECRET`, `ADMIN_EMAIL`, `ADMIN_PASSWORD`, `CLIENT_URL` (domain chính thức của Frontend, vd `https://airumni.vercel.app`, hỗ trợ nhiều origin cách nhau dấu phẩy).
-   - Sau lần deploy đầu, chạy `npm run seed` một lần để khởi tạo Admin và 8 cầu thủ `TBE` trên DB production.
-3. **Frontend (`/client` — Vercel):**
-   - Root Directory: `client`
-   - Build Command: `npm run build`
-   - Output Directory: `dist`
-   - Biến môi trường: **`VITE_API_URL=https://<app-render>.onrender.com/api`** (bắt buộc có đuôi `/api`).
-   - **SPA Routing:** Đã có sẵn [client/vercel.json](client/vercel.json) tự động rewrite mọi route con (`/roster`, `/cards`, `/champions`, `/stats`, `/internal`, `/friendlies`, `/compare`, `/admin`, ...) về `/index.html` để chống lỗi 404 khi F5.
